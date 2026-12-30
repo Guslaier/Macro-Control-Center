@@ -1,0 +1,12 @@
+# Installed packages and build output
+node_modules/
+client/dist/
+firmware/build-*/
+.pio/
+
+# Local backups. The flash dump holds the board's Bluetooth pairing data.
+_backup_*/
+
+# Local settings and logs
+.env*
+*.log

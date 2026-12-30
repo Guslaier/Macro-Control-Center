@@ -1,0 +1,452 @@
+import React, { useState, useEffect, useCallback, useRef } from 'react';
+import { TitleBar } from './components/TitleBar';
+import { RunView } from './components/RunView';
+import { MacroEditor } from './components/MacroEditor';
+import { SettingsView } from './components/SettingsView';
+import { RunBar } from './components/RunBar';
+import { UiHost } from './components/UiHost';
+import { useRunSession } from './hooks/useRunSession.js';
+import { serialManager } from './services/serialManager.js';
+import { profileStorage } from './services/profileStorage.js';
+import { shortcutSettings, shortcutFromEvent } from './services/shortcutSettings.js';
+import { focusGuardService } from './services/focusGuardService.js';
+import { storage } from './services/storage.js';
+import { askConfirm, toast } from './services/uiBus.js';
+import { stepUiScale } from './services/uiScale.js';
+import { analyzeProfile, formatDuration } from './services/macroModel.js';
+
+const AUTO_STOP_KEY = 'macro_control_auto_stop_minutes';
+const MAX_LOGS = 300;
+const MAX_STATUS_LOGS = 60;
+
+const api = typeof window !== 'undefined' ? window.electronAPI : undefined;
+const ZOOM_KEYS = { Equal: 1, NumpadAdd: 1, Minus: -1, NumpadSubtract: -1, Digit0: 0, Numpad0: 0 };
+const isActiveState = (state) => state === 'run' || state === 'pause';
+
+// Status lines arrive every second. Cap them on their own so they never push out real events.
+function appendLog(logs, entry) {
+  const next = [...logs, entry];
+  if (entry.isStatus) {
+    const statusLines = next.filter((l) => l.isStatus);
+    if (statusLines.length > MAX_STATUS_LOGS) next.splice(next.indexOf(statusLines[0]), 1);
+  }
+  return next.slice(-MAX_LOGS);
+}
+
+export function App() {
+  const [currentTab, setCurrentTab] = useState('dashboard'); // 'dashboard' | 'editor' | 'settings'
+  const [profiles, setProfiles] = useState(() => profileStorage.getProfiles());
+  const [targetProfileId, setTargetProfileId] = useState(() => profileStorage.getActiveProfileId());
+  const [editorProfileId, setEditorProfileId] = useState(targetProfileId);
+  const [telemetry, setTelemetry] = useState(serialManager.telemetry);
+  const [connection, setConnection] = useState(() => serialManager.getConnection());
+  const [logs, setLogs] = useState([]);
+  const [autoStopMinutes, setAutoStopMinutes] = useState(() => Number(storage.getItem(AUTO_STOP_KEY)) || 0);
+  const [isGuardPaused, setIsGuardPaused] = useState(false);
+  const [hasUnsavedEdits, setHasUnsavedEdits] = useState(false);
+  const session = useRunSession(telemetry);
+
+  const targetProfile = profiles.find((p) => p.id === targetProfileId) || profiles[0];
+  const editorProfile = profiles.find((p) => p.id === editorProfileId) || profiles[0];
+
+  // Hotkeys and hardware events fire at any time, so they read the latest values from here
+  const latest = useRef({});
+  latest.current = { telemetry, targetProfile, profiles };
+  const editorDirtyRef = useRef(false);
+  const startRef = useRef({ busy: false, cancelled: false });
+
+  // --- Hardware and system events ---
+  useEffect(() => {
+    const unsubs = [
+      serialManager.onTelemetry(setTelemetry),
+      serialManager.onConnectionChange(setConnection),
+      serialManager.onLog((entry) => {
+        setLogs((prev) => appendLog(prev, entry));
+        if (entry.notify) toast(entry.type === 'ERR' ? 'error' : 'info', entry.text);
+      }),
+      // The board is up: make sure it holds the macro that is shown as the target
+      serialManager.onReady(async () => {
+        const profile = latest.current.targetProfile;
+        if (!profile || profile.steps.length === 0) return;
+        if (serialManager.isActive()) await serialManager.stopAndWait();
+        const res = await serialManager.syncProfile(profile);
+        if (res.ok) serialManager.addLog('SYSTEM', `"${profile.name}" is loaded on the board.`);
+        else toast('error', `"${profile.name}" was not loaded: ${res.error}`);
+      }),
+      storage.onError((message) => toast('error', `Could not save: ${message}`))
+    ];
+
+    serialManager.autoConnect();
+    shortcutSettings.applyToSystem().then((failed) => {
+      if (failed.length > 0) {
+        const keys = failed.map((name) => shortcutSettings.getShortcuts()[name]).join(', ');
+        toast('warning', `Another program is using ${keys}. Pick a different hotkey in Settings.`);
+      }
+    });
+    if (storage.recovered) {
+      toast('warning', 'The saved data was damaged, so the last good backup was restored.');
+    }
+
+    return () => unsubs.forEach((unsub) => unsub());
+  }, []);
+
+  // --- Actions ---
+  const handleStop = useCallback(() => {
+    startRef.current.cancelled = true;
+    focusGuardService.clearAutoPause();
+    api?.hideOverlay();
+    return serialManager.sendCommand('STOP');
+  }, []);
+
+  const handleStart = useCallback(async () => {
+    const start = startRef.current;
+    if (start.busy) return;
+    if (!serialManager.isReady) {
+      toast('error', serialManager.isConnected
+        ? 'The board has not answered yet. Wait a moment and try again.'
+        : 'Connect the ESP32 first.');
+      return;
+    }
+
+    start.busy = true;
+    start.cancelled = false;
+    try {
+      // Does nothing when the board already has this exact macro
+      const sync = await serialManager.syncProfile(latest.current.targetProfile);
+      if (!sync.ok) {
+        toast('error', sync.error);
+        return;
+      }
+      if (start.cancelled) return;
+      focusGuardService.clearAutoPause();
+      await serialManager.sendCommand('RUN');
+    } finally {
+      start.busy = false;
+    }
+  }, []);
+
+  const handlePause = useCallback(() => {
+    focusGuardService.clearAutoPause();
+    serialManager.sendCommand('PAUSE');
+  }, []);
+
+  const handleResume = useCallback(() => {
+    focusGuardService.clearAutoPause();
+    serialManager.sendCommand('RESUME');
+  }, []);
+
+  const handleToggleRun = useCallback(() => {
+    if (startRef.current.busy || isActiveState(latest.current.telemetry.state)) handleStop();
+    else handleStart();
+  }, [handleStart, handleStop]);
+
+  const handleTogglePause = useCallback(() => {
+    const { state } = latest.current.telemetry;
+    if (state === 'run') handlePause();
+    else if (state === 'pause') handleResume();
+  }, [handlePause, handleResume]);
+
+  // --- What happens when the macro starts, ends, or runs too long ---
+  const previousStateRef = useRef('idle');
+  useEffect(() => {
+    const previous = previousStateRef.current;
+    previousStateRef.current = telemetry.state;
+
+    if (telemetry.state === 'run') {
+      api?.showOverlay();
+    } else if (!isActiveState(telemetry.state)) {
+      focusGuardService.clearAutoPause();
+      if (isActiveState(previous)) api?.hideOverlay();
+      if (previous === 'run' && telemetry.state === 'idle' && telemetry.ble &&
+          targetProfile.loopMode !== 'infinite' && telemetry.loop > 0) {
+        toast('success', `"${targetProfile.name}" finished: ${telemetry.loop} loop${telemetry.loop === 1 ? '' : 's'}.`);
+      }
+    }
+  }, [telemetry.state]);
+
+  useEffect(() => {
+    if (!autoStopMinutes || !session.isActive || startRef.current.cancelled) return;
+    if (session.elapsedMs >= autoStopMinutes * 60000) {
+      handleStop();
+      toast('info', `Auto-stop: the macro ran for ${formatDuration(session.elapsedMs)}.`);
+    }
+  }, [session, autoStopMinutes, handleStop]);
+
+  const handleAutoStopChange = (minutes) => {
+    setAutoStopMinutes(minutes);
+    storage.setItem(AUTO_STOP_KEY, minutes);
+  };
+
+  // --- Focus Guard ---
+  useEffect(() => {
+    if (!api?.onFocusChanged) return undefined;
+    let sent = null;
+    const unsubState = focusGuardService.subscribe(({ isAutoPaused }) => {
+      setIsGuardPaused(isAutoPaused);
+      if (isAutoPaused !== sent) api.publish({ type: 'guard', isAutoPaused });
+      sent = isAutoPaused;
+    });
+    const unsubFocus = api.onFocusChanged((focus) => {
+      const action = focusGuardService.evaluateFocusChange(focus, latest.current.telemetry.state);
+      if (action === 'PAUSE') {
+        serialManager.addLog('SYSTEM', `[FOCUS GUARD] Switched to "${focus.process}". Macro paused.`);
+        serialManager.sendCommand('PAUSE');
+      } else if (action === 'RESUME') {
+        serialManager.addLog('SYSTEM', `[FOCUS GUARD] Back in "${focus.process}". Macro resumed.`);
+        serialManager.sendCommand('RESUME');
+      }
+    });
+    return () => {
+      unsubState();
+      unsubFocus();
+    };
+  }, []);
+
+  // --- Global hotkeys and HUD buttons ---
+  useEffect(() => {
+    if (!api?.onShortcut) return undefined;
+    const unsubShortcut = api.onShortcut(({ action }) => {
+      serialManager.addLog('SYSTEM', `Hotkey: ${action}`);
+      if (action === 'TOGGLE_RUN') handleToggleRun();
+      else if (action === 'TOGGLE_PAUSE') handleTogglePause();
+      else if (action === 'EMERGENCY_STOP') handleStop();
+    });
+    const unsubOverlay = api.onOverlayCommand((cmd) => {
+      if (cmd === 'PAUSE') handlePause();
+      else if (cmd === 'RESUME') handleResume();
+      else if (cmd === 'STOP') handleStop();
+      else if (cmd === 'UNSTICK') serialManager.unstickKeys();
+    });
+    return () => {
+      unsubShortcut();
+      unsubOverlay();
+    };
+  }, [handleToggleRun, handleTogglePause, handlePause, handleResume, handleStop]);
+
+  // Works in a browser, and in the app if another program has taken the global hotkey
+  useEffect(() => {
+    const handleKeyDown = (e) => {
+      if (e.defaultPrevented || e.repeat) return;
+      if (e.ctrlKey && !e.altKey && e.code in ZOOM_KEYS && api) {
+        e.preventDefault();
+        stepUiScale(ZOOM_KEYS[e.code]);
+        return;
+      }
+      const pressed = shortcutFromEvent(e);
+      if (!pressed) return;
+      const isTyping = ['INPUT', 'SELECT', 'TEXTAREA'].includes(e.target?.tagName);
+      if (isTyping && !/^(F\d+|.*(Ctrl|Alt)\+.+)$/.test(pressed)) return;
+
+      const shortcuts = shortcutSettings.getShortcuts();
+      const run = {
+        [shortcuts.toggleRun]: handleToggleRun,
+        [shortcuts.togglePause]: handleTogglePause,
+        [shortcuts.emergencyStop]: handleStop
+      }[pressed];
+      if (!run) return;
+      e.preventDefault();
+      run();
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [handleToggleRun, handleTogglePause, handleStop]);
+
+  // --- Closing with unsaved edits ---
+  const handleDirtyChange = useCallback((dirty) => {
+    editorDirtyRef.current = dirty;
+    setHasUnsavedEdits(dirty);
+    api?.setUnsavedChanges(dirty);
+  }, []);
+
+  useEffect(() => api?.onCloseRequested?.(async () => {
+    setCurrentTab('editor');
+    const leave = await askConfirm({
+      title: 'Unsaved changes',
+      message: 'The macro you are editing has changes that are not saved. Close without saving them?',
+      confirmLabel: 'Close without saving',
+      cancelLabel: 'Keep editing',
+      danger: true
+    });
+    if (leave) api.closeWindow(true);
+  }), []);
+
+  // --- Profiles ---
+  const loadOnBoard = async (profile) => {
+    if (!serialManager.isReady || profile.steps.length === 0) return;
+    const res = await serialManager.syncProfile(profile);
+    if (!res.ok) toast('error', `"${profile.name}" was not loaded: ${res.error}`);
+    else if (!res.unchanged) toast('success', `"${profile.name}" is loaded on the board.`);
+  };
+
+  const switchTarget = async (profile) => {
+    if (isActiveState(latest.current.telemetry.state)) {
+      const confirmed = await askConfirm({
+        title: 'Macro is running',
+        message: `Stop the running macro and switch to "${profile.name}"?`,
+        confirmLabel: 'Stop and switch'
+      });
+      if (!confirmed) return false;
+      startRef.current.cancelled = true;
+      if (!(await serialManager.stopAndWait())) {
+        toast('error', 'The board did not stop, so the macro was not switched.');
+        return false;
+      }
+    }
+    setTargetProfileId(profile.id);
+    profileStorage.setActiveProfileId(profile.id);
+    await loadOnBoard(profile);
+    return true;
+  };
+
+  const handleSelectTargetProfile = (id) => {
+    const profile = profiles.find((p) => p.id === id);
+    if (profile && id !== targetProfileId) switchTarget(profile);
+  };
+
+  const handleSaveProfile = (updated) => {
+    if (updated.id === targetProfileId && isActiveState(telemetry.state)) {
+      toast('error', 'This macro is running. Stop it before saving changes.');
+      return null;
+    }
+    const saved = profileStorage.updateProfile(updated);
+    setProfiles(profileStorage.getProfiles());
+    serialManager.addLog('SYSTEM', `Saved "${saved.name}"`);
+    if (saved.id === targetProfileId && connection.isReady && saved.steps.length > 0) loadOnBoard(saved);
+    else toast('success', `Saved "${saved.name}".`);
+    return saved;
+  };
+
+  const handleCreateProfile = () => {
+    const created = profileStorage.createProfile('New macro');
+    setProfiles(profileStorage.getProfiles());
+    setEditorProfileId(created.id);
+  };
+
+  // Opening another macro from the Run page replaces the draft in the editor
+  const canLeaveDraft = async () => !editorDirtyRef.current || askConfirm({
+    title: 'Unsaved changes',
+    message: `"${editorProfile.name}" has changes that are not saved. Continue without them?`,
+    confirmLabel: 'Discard changes',
+    danger: true
+  });
+  const openInEditor = async (id) => {
+    if (id !== editorProfile.id && !(await canLeaveDraft())) return;
+    setEditorProfileId(id);
+    setCurrentTab('editor');
+  };
+  const createAndOpen = async () => {
+    if (!(await canLeaveDraft())) return;
+    handleCreateProfile();
+    setCurrentTab('editor');
+  };
+
+  const handleDuplicateProfile = (id) => {
+    const copy = profileStorage.duplicateProfile(id);
+    if (!copy) return;
+    setProfiles(profileStorage.getProfiles());
+    setEditorProfileId(copy.id);
+  };
+
+  const handleDeleteProfile = (id) => {
+    if (id === targetProfileId && isActiveState(telemetry.state)) {
+      toast('error', 'This macro is running. Stop it before deleting it.');
+      return;
+    }
+    const remaining = profileStorage.deleteProfile(id);
+    setProfiles(remaining);
+    if (editorProfileId === id) setEditorProfileId(remaining[0].id);
+    if (targetProfileId === id) switchTarget(remaining[0]);
+  };
+
+  const handleImport = (text) => {
+    try {
+      const imported = profileStorage.importFromJson(text);
+      setProfiles(profileStorage.getProfiles());
+      if (!editorDirtyRef.current) setEditorProfileId(imported[0].id);
+      toast('success', imported.length === 1 ? `Imported "${imported[0].name}".` : `Imported ${imported.length} macros.`);
+    } catch (err) {
+      toast('error', err.message);
+    }
+  };
+
+  const handleConnectHardware = async (portName) => {
+    const ok = await serialManager.connectHardware(portName);
+    if (!ok) toast('error', `Could not connect to ${portName || serialManager.targetPort || 'a port'}. The board log on the Run page has details.`);
+    return ok;
+  };
+
+  return (
+    <div className="app-shell">
+      <TitleBar currentTab={currentTab} onSelectTab={setCurrentTab} connection={connection} telemetry={telemetry} hasUnsavedEdits={hasUnsavedEdits} />
+
+      <main className="app-main">
+        {currentTab === 'dashboard' && (
+          <RunView
+            telemetry={telemetry}
+            connection={connection}
+            session={session}
+            autoStopMinutes={autoStopMinutes}
+            problems={analyzeProfile(targetProfile, connection.limits)}
+            logs={logs}
+            onClearLogs={() => setLogs([])}
+            profile={targetProfile}
+            profiles={profiles}
+            onSelectProfile={handleSelectTargetProfile}
+            onEditProfile={openInEditor}
+            onCreateProfile={createAndOpen}
+            onConnectHardware={handleConnectHardware}
+          />
+        )}
+
+        {/* Stays mounted, so switching tabs never throws away unsaved edits */}
+        <div className="tab-fill" hidden={currentTab !== 'editor'}>
+          <MacroEditor
+            key={editorProfile.id}
+            isVisible={currentTab === 'editor'}
+            profile={editorProfile}
+            targetProfileId={targetProfile.id}
+            telemetry={telemetry}
+            limits={connection.limits}
+            profiles={profiles}
+            onDirtyChange={handleDirtyChange}
+            onSaveProfile={handleSaveProfile}
+            onUseAsTarget={switchTarget}
+            onSelectProfile={setEditorProfileId}
+            onCreateProfile={handleCreateProfile}
+            onDuplicateProfile={handleDuplicateProfile}
+            onDeleteProfile={handleDeleteProfile}
+            onExportProfile={(p) => profileStorage.exportToJson(p)}
+            onImportProfile={handleImport}
+          />
+        </div>
+
+        {currentTab === 'settings' && (
+          <SettingsView
+            connection={connection}
+            telemetry={telemetry}
+            autoStopMinutes={autoStopMinutes}
+            onAutoStopChange={handleAutoStopChange}
+            onConnectHardware={handleConnectHardware}
+            onDisconnect={() => serialManager.disconnect()}
+            onExportAll={() => toast('success', `Backup of ${profileStorage.exportAll()} macros created.`)}
+            onImport={handleImport}
+          />
+        )}
+      </main>
+
+      <RunBar
+        profile={targetProfile}
+        telemetry={telemetry}
+        connection={connection}
+        session={session}
+        isGuardPaused={isGuardPaused}
+        onStart={handleStart}
+        onPause={handlePause}
+        onResume={handleResume}
+        onStop={handleStop}
+      />
+      <UiHost />
+    </div>
+  );
+}
+export default App;

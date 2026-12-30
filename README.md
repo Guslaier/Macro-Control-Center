@@ -1,4 +1,4 @@
-# Macro Control Center // CYBER_PULSE v2.0
+# Macro Control Center 2.2
 > **Isolated Hardware Orchestrator & Anti-Cheat Neutralized BLE Macro System**
 
 ---
@@ -19,7 +19,7 @@ Unlike conventional software macro utilities (e.g. AutoHotkey, Razer Synapse, Lo
 |                     CONTROL WORKSTATION                     |
 |  +-------------------------------------------------------+  |
 |  | Electron Desktop UI / Floating Transparent HUD        |  |
-|  | - React 19 + Vite 6 + Cyberpunk HUD                   |  |
+|  | - React 19 + Vite 6                                   |  |
 |  | - Focus Guard (Win32 Event Hook via FocusMonitor.exe) |  |
 |  +---------------------------+---------------------------+  |
 |                              | USB Serial (115200 baud)     |
@@ -62,11 +62,12 @@ Unlike conventional software macro utilities (e.g. AutoHotkey, Razer Synapse, Lo
   - BLE Disconnection Watchdog: Automatically halts macro and clears all pressed keys if BLE connection is lost.
 
 ### 2. Client Desktop Application (`client/`)
-- **Modern Cyberpunk UI**: Built with React 19, Vite, and custom dark glassmorphism styling.
-- **In-Game Floating Overlay HUD**: Frameless, transparent, draggable HUD (`[HUD]` button, also shown while a macro runs) for real-time telemetry while in-game.
-- **Focus Guard**: Win32 window event listener (`FocusMonitor.exe`) that automatically pauses macros when the target game window loses focus.
+- **Three pages**: *Run* shows the selected macro as a row of keycaps and lists all macros, *Edit* changes them, *Settings* holds the rest. Start, Pause and Stop stay at the bottom of every page.
+- **Display Size**: Opens at 120%. Choose 100% to 150% in Settings, or press `Ctrl +`, `Ctrl -` and `Ctrl 0`.
+- **Floating Panel**: A small always-on-top panel (button next to Minimize, also shown while a macro runs) with the state, Pause and Stop.
+- **Pause When You Leave the Window**: `FocusMonitor.exe` watches which window is in front. The macro pauses when you leave the chosen window and carries on when you come back.
 - **Macro Editor**: Record keys (combos such as Ctrl+C are kept), turn text into key presses, undo/redo, drag to reorder, and checks for size, unknown keys and keys that are never released.
-- **Run Control**: Run timer, loops per minute, time left, and an optional auto-stop after a set number of minutes.
+- **Run Control**: Run timer, finished loops, time left, and an optional auto-stop after a set number of minutes. The *Board log* on the Run page shows every message to and from the board.
 - **Safe Data**: Macros are stored in `%APPDATA%\Macro Control Center\macro-data.json` with an automatic `.bak`. Settings can back up and restore all macros.
 - **Automatic Reconnect**: Reconnects and reloads the macro when the board is plugged back in, unless you pressed Disconnect.
 - **Custom App Icons**: Multi-resolution Windows icon (`.ico`) and high-res asset (`.png`) for taskbar, windows, and titlebars.
@@ -210,7 +211,7 @@ The app also works with the original 2.0 firmware, limited to 2 KB per macro.
 | **`F7`** | Toggle Pause / Resume | Pauses or resumes execution mid-loop. |
 | **`F8`** | Emergency Stop | Hard failsafe: immediately kills macro and releases all keys. |
 | **`GPIO 0`** | Hardware Kill Switch | Physical `BOOT` button on ESP32 board for emergency stop. |
-| **`[HUD]`** | Toggle Overlay | Shows/hides the in-game transparent telemetry HUD. |
+| **`Ctrl +` / `Ctrl -` / `Ctrl 0`** | Display Size | Larger, smaller, back to 120%. Only while the app is in front. |
 
 ---
 
@@ -232,13 +233,13 @@ Macro Control Center/
 │   │   ├── favicon.ico                   # Web favicon
 │   │   └── icon.png                      # Web app icon
 │   ├── src/
-│   │   ├── components/                   # React Components (Navbar, Dashboard, HUD, Editor)
-│   │   ├── services/                     # SerialManager, FocusGuard, KeyCatalog, Storage
+│   │   ├── components/                   # React Components (RunView, MacroEditor, SettingsView, RunBar, OverlayHUD)
+│   │   ├── services/                     # SerialManager, FocusGuard, KeyCatalog, Storage, display size
 │   │   ├── App.jsx                       # Main App Shell & State Router
-│   │   └── index.css                     # Cyberpunk Design Tokens & CSS
+│   │   └── index.css                     # Colors and styles
 │   ├── scripts/ensure-electron.cjs       # Repairs an incomplete Electron install
 │   ├── tests/                            # Unit tests (npm test)
-│   ├── index.html                        # Web Entry Point with Font & Icon links
+│   ├── index.html                        # Web Entry Point
 │   ├── package.json                      # Client Scripts & Dependencies
 │   └── vite.config.mjs                   # Vite Bundler Configuration
 ├── firmware/

@@ -1,0 +1,29 @@
+{
+  "name": "macro-control-center-client",
+  "version": "2.2.0",
+  "private": true,
+  "main": "electron/main.cjs",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "test": "node --test \"tests/*.test.mjs\"",
+    "prestart": "node scripts/ensure-electron.cjs",
+    "start": "vite build --logLevel warn && electron electron/main.cjs",
+    "preelectron:dev": "node scripts/ensure-electron.cjs",
+    "electron:dev": "concurrently -k \"vite\" \"wait-on tcp:127.0.0.1:5189 && electron electron/main.cjs --dev\""
+  },
+  "dependencies": {
+    "lucide-react": "^1.16.0",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "serialport": "^13.0.0"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-react": "^4.3.4",
+    "concurrently": "^9.1.2",
+    "electron": "^35.0.0",
+    "vite": "^6.2.0",
+    "wait-on": "^8.0.2"
+  }
+}

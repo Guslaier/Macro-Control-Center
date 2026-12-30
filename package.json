@@ -1,0 +1,13 @@
+{
+  "name": "macro-control-center-root",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "install:client": "npm --prefix client install",
+    "dev": "npm --prefix client run dev",
+    "build": "npm --prefix client run build",
+    "start": "npm --prefix client start",
+    "electron:dev": "npm --prefix client run electron:dev",
+    "test": "npm --prefix client test"
+  }
+}
