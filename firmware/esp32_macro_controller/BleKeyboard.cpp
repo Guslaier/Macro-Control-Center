@@ -29,6 +29,7 @@
 // Report IDs:
 #define KEYBOARD_ID 0x01
 #define MEDIA_KEYS_ID 0x02
+#define MOUSE_ID 0x03
 
 static const uint8_t _hidReportDescriptor[] = {
   USAGE_PAGE(1),      0x01,          // USAGE_PAGE (Generic Desktop Ctrls)
@@ -92,6 +93,40 @@ static const uint8_t _hidReportDescriptor[] = {
   USAGE(2),           0x83, 0x01,    //   Usage (Media sel)   ; bit 6: 64
   USAGE(2),           0x8A, 0x01,    //   Usage (Mail)        ; bit 7: 128
   HIDINPUT(1),        0x02,          //   INPUT (Data,Var,Abs,No Wrap,Linear,Preferred State,No Null Position)
+  END_COLLECTION(0),                 // END_COLLECTION
+  // ------------------------------------------------- Mouse
+  USAGE_PAGE(1),      0x01,          // USAGE_PAGE (Generic Desktop Ctrls)
+  USAGE(1),           0x02,          // USAGE (Mouse)
+  COLLECTION(1),      0x01,          // COLLECTION (Application)
+  REPORT_ID(1),       MOUSE_ID,      //   REPORT_ID (3)
+  USAGE(1),           0x01,          //   USAGE (Pointer)
+  COLLECTION(1),      0x00,          //   COLLECTION (Physical)
+  USAGE_PAGE(1),      0x09,          //     USAGE_PAGE (Button)
+  USAGE_MINIMUM(1),   0x01,          //     USAGE_MINIMUM (1)
+  USAGE_MAXIMUM(1),   0x03,          //     USAGE_MAXIMUM (3)
+  LOGICAL_MINIMUM(1), 0x00,          //     LOGICAL_MINIMUM (0)
+  LOGICAL_MAXIMUM(1), 0x01,          //     LOGICAL_MAXIMUM (1)
+  REPORT_SIZE(1),     0x01,          //     REPORT_SIZE (1)
+  REPORT_COUNT(1),    0x03,          //     REPORT_COUNT (3)
+  HIDINPUT(1),        0x02,          //     INPUT (Data,Var,Abs) ; 3 buttons
+  REPORT_SIZE(1),     0x05,          //     REPORT_SIZE (5)
+  REPORT_COUNT(1),    0x01,          //     REPORT_COUNT (1)
+  HIDINPUT(1),        0x01,          //     INPUT (Const) ; padding
+  USAGE_PAGE(1),      0x01,          //     USAGE_PAGE (Generic Desktop Ctrls)
+  USAGE(1),           0x30,          //     USAGE (X)
+  USAGE(1),           0x31,          //     USAGE (Y)
+  LOGICAL_MINIMUM(2), 0x01, 0x80,    //     LOGICAL_MINIMUM (-32767)
+  LOGICAL_MAXIMUM(2), 0xFF, 0x7F,    //     LOGICAL_MAXIMUM (32767)
+  REPORT_SIZE(1),     0x10,          //     REPORT_SIZE (16)
+  REPORT_COUNT(1),    0x02,          //     REPORT_COUNT (2)
+  HIDINPUT(1),        0x06,          //     INPUT (Data,Var,Rel)
+  USAGE(1),           0x38,          //     USAGE (Wheel)
+  LOGICAL_MINIMUM(1), 0x81,          //     LOGICAL_MINIMUM (-127)
+  LOGICAL_MAXIMUM(1), 0x7F,          //     LOGICAL_MAXIMUM (127)
+  REPORT_SIZE(1),     0x08,          //     REPORT_SIZE (8)
+  REPORT_COUNT(1),    0x01,          //     REPORT_COUNT (1)
+  HIDINPUT(1),        0x06,          //     INPUT (Data,Var,Rel)
+  END_COLLECTION(0),                 //   END_COLLECTION
   END_COLLECTION(0)                  // END_COLLECTION
 };
 
@@ -111,6 +146,7 @@ void BleKeyboard::begin(void)
   inputKeyboard = hid->inputReport(KEYBOARD_ID);  // <-- input REPORTID from report map
   outputKeyboard = hid->outputReport(KEYBOARD_ID);
   inputMediaKeys = hid->inputReport(MEDIA_KEYS_ID);
+  inputMouse = hid->inputReport(MOUSE_ID);
 
   outputKeyboard->setCallbacks(this);
 
@@ -197,6 +233,21 @@ void BleKeyboard::sendReport(KeyReport* keys)
     this->delay_ms(_delay_ms);
 #endif // USE_NIMBLE
   }	
+}
+
+void BleKeyboard::sendMouse(uint8_t buttons, int16_t x, int16_t y, int8_t wheel)
+{
+  // Remembered even while disconnected, so a button is never pressed again after reconnecting
+  this->_mouseButtons = buttons;
+  if (this->isConnected())
+  {
+    MouseReport report = { buttons, x, y, wheel };
+    this->inputMouse->setValue((uint8_t*)&report, sizeof(MouseReport));
+    this->inputMouse->notify();
+#if defined(USE_NIMBLE)
+    this->delay_ms(_delay_ms);
+#endif // USE_NIMBLE
+  }
 }
 
 void BleKeyboard::sendReport(MediaKeyReport* keys)
@@ -509,6 +560,8 @@ void BleKeyboard::onConnect(BLEServer* pServer) {
   desc->setNotifications(true);
   desc = (BLE2902*)this->inputMediaKeys->getDescriptorByUUID(BLEUUID((uint16_t)0x2902));
   desc->setNotifications(true);
+  desc = (BLE2902*)this->inputMouse->getDescriptorByUUID(BLEUUID((uint16_t)0x2902));
+  desc->setNotifications(true);
 
 #endif // !USE_NIMBLE
 
@@ -522,6 +575,8 @@ void BleKeyboard::onDisconnect(BLEServer* pServer) {
   BLE2902* desc = (BLE2902*)this->inputKeyboard->getDescriptorByUUID(BLEUUID((uint16_t)0x2902));
   desc->setNotifications(false);
   desc = (BLE2902*)this->inputMediaKeys->getDescriptorByUUID(BLEUUID((uint16_t)0x2902));
+  desc->setNotifications(false);
+  desc = (BLE2902*)this->inputMouse->getDescriptorByUUID(BLEUUID((uint16_t)0x2902));
   desc->setNotifications(false);
 
   advertising->start();

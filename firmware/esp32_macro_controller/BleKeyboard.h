@@ -128,6 +128,15 @@ typedef struct
   uint8_t keys[6];
 } KeyReport;
 
+// Mouse report: buttons (1 left, 2 right, 4 middle), relative movement, wheel
+typedef struct __attribute__((packed))
+{
+  uint8_t buttons;
+  int16_t x;
+  int16_t y;
+  int8_t wheel;
+} MouseReport;
+
 class BleKeyboard : public Print, public BLEServerCallbacks, public BLECharacteristicCallbacks
 {
 private:
@@ -135,9 +144,11 @@ private:
   BLECharacteristic* inputKeyboard;
   BLECharacteristic* outputKeyboard;
   BLECharacteristic* inputMediaKeys;
+  BLECharacteristic* inputMouse;
   BLEAdvertising*    advertising;
   KeyReport          _keyReport;
   MediaKeyReport     _mediaKeyReport;
+  uint8_t            _mouseButtons = 0;
   std::string        deviceName;
   std::string        deviceManufacturer;
   uint8_t            batteryLevel;
@@ -163,6 +174,8 @@ public:
   size_t write(const MediaKeyReport c);
   size_t write(const uint8_t *buffer, size_t size);
   void releaseAll(void);
+  void sendMouse(uint8_t buttons, int16_t x, int16_t y, int8_t wheel);
+  uint8_t mouseButtons(void) const { return _mouseButtons; }
   bool isConnected(void);
   void setBatteryLevel(uint8_t level);
   void setName(std::string deviceName);  

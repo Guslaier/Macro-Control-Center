@@ -494,3 +494,58 @@ html.is-hud, html.is-hud body { background: transparent; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; }
 }
+
+/* ---------- Flow ---------- */
+.flow-list { padding: 8px 8px 4px; }
+.flow-block { position: relative; margin-bottom: 6px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); }
+.flow-block:has(> .flow-branch) { background: rgb(0 0 0 / 0.08); }
+.flow-block.has-problem { border-color: rgb(245 127 121 / 0.6); }
+.flow-block.current { border-color: var(--run); box-shadow: inset 3px 0 0 var(--run); }
+.flow-block.dragged { opacity: 0.35; }
+.flow-block.drop-target::before { content: ''; position: absolute; inset: -5px 0 auto; height: 2px; background: var(--accent); }
+.flow-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; min-height: 38px; padding: 4px 4px 4px 2px; }
+.flow-row select, .flow-row input[type='number'], .condition input[type='number'], .if-tools input[type='number'] { height: 26px; padding: 0 5px; }
+.flow-row .btn:not(.icon), .if-tools .btn:not(.icon) { height: 26px; }
+.flow-handle { display: grid; place-items: center; width: 18px; height: 26px; color: var(--text-3); cursor: grab; border-radius: 4px; }
+.flow-handle:hover { background: var(--hover); }
+.flow-icon { color: var(--accent); }
+.flow-title { white-space: nowrap; }
+.flow-key { flex: 0 1 auto; }
+.flow-row:hover .step-actions { opacity: 1; }
+.flow-problem { padding: 0 10px 7px 26px; font-size: 11px; color: #ffb3ae; }
+.check { display: inline-flex; align-items: center; gap: 5px; color: var(--text-2); white-space: nowrap; }
+
+.if-body { padding: 0 6px 6px 26px; }
+.condition { margin-bottom: 5px; border-radius: var(--radius); background: var(--bg); }
+.condition-main { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 8px; padding: 4px 4px 4px 8px; }
+.condition-join { width: 24px; font-size: 11px; font-weight: 600; color: var(--accent); }
+.condition-more { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; padding: 3px 8px 8px; }
+.looks { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; flex-basis: 100%; color: var(--text-2); }
+.look { position: relative; display: inline-flex; }
+.look button { position: absolute; top: -5px; right: -5px; display: grid; place-items: center; width: 15px; height: 15px; border-radius: 50%; background: var(--stop); color: var(--stop-ink); }
+.thumb { display: inline-grid; place-items: center; min-width: 26px; max-width: 110px; height: 28px; padding: 1px; border: 1px solid var(--line-strong); border-radius: 4px; background: var(--bg); overflow: hidden; }
+.thumb img { display: block; max-width: 106px; max-height: 24px; object-fit: contain; }
+.thumb.missing { padding: 0 6px; font-size: 10px; color: var(--stop); }
+.if-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 6px; }
+
+.flow-branch { margin: 0 6px 6px 18px; padding: 4px 0 0 10px; border-left: 2px solid var(--line-strong); }
+.flow-branch.yes { border-color: var(--run); }
+.flow-branch.no { border-color: var(--pause); }
+.flow-branch.loop { border-color: var(--accent); }
+.flow-branch-label { display: block; margin-bottom: 4px; font-size: 11px; font-weight: 600; color: var(--text-2); }
+.flow-branch.yes > .flow-branch-label { color: var(--run); }
+.flow-branch.no > .flow-branch-label { color: var(--pause); }
+.flow-branch.loop > .flow-branch-label { color: var(--accent); }
+.flow-add { padding: 1px 0 4px; border-radius: var(--radius); }
+.flow-add.drop-target { box-shadow: inset 0 2px 0 var(--accent); }
+.flow-add > .btn { height: 26px; }
+.palette { display: flex; flex-wrap: wrap; gap: 5px; padding: 8px; border: 1px solid var(--line-strong); border-radius: var(--radius); background: var(--bg); }
+.palette .btn:not(.icon) { height: 27px; padding: 0 9px; }
+
+.flow-log .log-lines { height: 130px; }
+.flow-line { display: grid; grid-template-columns: 78px 1fr; gap: 8px; overflow-wrap: anywhere; user-select: text; }
+.flow-line .time { color: var(--text-3); }
+.flow-line.yes span:last-child, .flow-line.end span:last-child { color: var(--run); }
+.flow-line.no span:last-child { color: var(--text-2); }
+.flow-line.skip span:last-child { color: var(--pause); }
+.flow-line.error span:last-child { color: var(--stop); }

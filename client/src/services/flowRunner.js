@@ -1,0 +1,480 @@
+// Runs a flow. It sees through `eyes` (the screen finder) and acts through `hands` (the board, or
+// nothing at all when only trying it out), so it can be tested without either.
+//
+// Rules it never breaks:
+//  - it only acts while the chosen window is in front; otherwise it lets go of all keys and waits
+//  - before a click on a found picture it checks once more that the picture is still there
+//  - it ends by itself after the flow's time limit
+import { resolveKey } from './keyCatalog.js';
+import { sourceOf, toQuery } from './flowModel.js';
+
+export const BUTTON_CODES = { left: 1, right: 2, middle: 4 };
+
+const POLL_MS = 250;         // between two looks while waiting for a picture
+const FRONT_POLL_MS = 200;   // between two looks at which window is in front
+const SLICE_MS = 40;         // waiting is cut into pieces this long, so a stop works at once
+const HOVER_MS = 60;         // buttons may change when the mouse arrives
+const CLICK_MS = 60;
+const DOUBLE_GAP_MS = 90;
+const MIN_ROUND_MS = 50;     // an empty loop must not use all of the processor
+const MACRO_STEP_GAP_MS = 5; // same as the board
+const LOWER_FOR_RECHECK = 0.1; // the button may look a little different under the mouse
+const RECHECK_REACH = 8;
+
+const MAX_STEP = 300;        // largest mouse movement sent at once
+const MAX_TRIES = 60;
+const MAX_TRIES_AROUND = 110; // with a way around a corner in it
+const NEAR_PX = 4;           // from here on the mouse goes in the smallest steps there are
+const SETTLE_MS = 150;
+const SETTLE_NEAR_MS = 60;
+const BLOCKED_AFTER = 2;     // this many pushes without any effect mean that something is in the way
+const SMALL_BLOCKED_AFTER = 8; // the same for small pushes, which a slow pointer speed can swallow
+const BACK_OFF = 60;         // how far to push the mouse away from the corner of a screen
+const SMALL_PUSH = 20;       // a push this small may have no effect without anything in the way
+
+/**
+ * Windows does not let the mouse change screens within a few pixels of a screen corner. A slanting
+ * way easily ends up there: it slides along the top edge into the corner. The way around is to step
+ * back from that edge and then to go along one axis only. These are the ways to do that, the likely
+ * one first. An axis without any distance to go is no way.
+ */
+const waysAround = (dx, dy) => {
+  const x = Math.sign(dx) || 1;
+  const y = Math.sign(dy) || 1;
+  // The second try also has to undo the step of the first
+  return [
+    ...(dx ? [{ along: 'x', back: -y }, { along: 'x', back: 2 * y }] : []),
+    ...(dy ? [{ along: 'y', back: -x }, { along: 'y', back: 2 * x }] : [])
+  ];
+};
+
+export class FlowEnd extends Error {
+  constructor(message, isError = true) {
+    super(message);
+    this.isError = isError;
+  }
+}
+/** Leaves the rest of the current list of blocks */
+class SkipRest extends Error {}
+
+const same = (a, b) => (a || '').toLowerCase() === (b || '').toLowerCase();
+const percent = (v) => `${Math.floor((v || 0) * 100)}%`;
+
+export class FlowRunner {
+  constructor({ eyes, hands, profiles = [], onChange = () => {}, onLog = () => {}, sleep, now = () => performance.now(), random = Math.random }) {
+    Object.assign(this, { eyes, hands, profiles, onChange, onLog, now, random });
+    this.sleep = sleep || ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
+    this.end = null;
+    this.isPaused = false;
+    this.awayMs = 0;       // time spent paused or waiting for the window
+    this.released = 0;     // how often keys had to be let go on the way
+    this.keys = new Set(); // keys that are held down
+    this.button = 0;
+    this.found = new Map();
+    this.state = { mode: 'run', blockId: null, round: 0 };
+  }
+
+  // --- From outside ---
+  stop(message = 'Stopped.', isError = false) {
+    if (!this.end) this.end = new FlowEnd(message, isError);
+  }
+  pause() { this.isPaused = true; }
+  resume() { this.isPaused = false; }
+
+  /** Resolves to { ok, text } and never throws */
+  async run(flow) {
+    this.flow = flow;
+    this.startedAt = this.now();
+    let result;
+    try {
+      await this.hands.start();
+      const rounds = flow.loopMode === 'infinite' ? Infinity : flow.loopMode === 'count' ? flow.targetLoops : 1;
+      for (let round = 1; round <= rounds; round++) {
+        this.set({ round });
+        await this.atLeast(MIN_ROUND_MS, () => this.runList(flow.blocks));
+      }
+      result = { ok: true, text: 'Finished.' };
+    } catch (err) {
+      if (!(err instanceof FlowEnd)) console.error('[Flow]', err);
+      result = { ok: !(err instanceof FlowEnd) ? false : !err.isError, text: err.message };
+    }
+    this.end ||= new FlowEnd(result.text, !result.ok);
+    try { await this.hands.stop(); } catch (e) {}
+    this.log(result.text, result.ok ? 'end' : 'error', null);
+    return result;
+  }
+
+  // --- Small helpers ---
+  log(text, type = 'do', blockId = this.state.blockId) { this.onLog({ text, type, blockId }); }
+
+  set(fields) {
+    const next = { ...this.state, ...fields };
+    if (Object.keys(next).every((k) => next[k] === this.state[k])) return;
+    this.state = next;
+    this.onChange(next);
+  }
+
+  check() {
+    if (this.end) throw this.end;
+    if (this.now() - this.startedAt > this.flow.maxMinutes * 60000) {
+      throw new FlowEnd(`Stopped: the time limit of ${this.flow.maxMinutes} min is over.`, false);
+    }
+  }
+
+  async nap(ms) {
+    const until = this.now() + ms;
+    for (;;) {
+      this.check();
+      const left = until - this.now();
+      if (left <= 0) return;
+      await this.sleep(Math.min(SLICE_MS, left));
+    }
+  }
+
+  async atLeast(ms, work) {
+    await this.gate();
+    const startedAt = this.now();
+    await work();
+    await this.nap(ms - (this.now() - startedAt));
+  }
+
+  /** Returns when the flow may act: not paused, not stopped, and the right window in front */
+  async gate() {
+    let since = null;
+    for (;;) {
+      this.check();
+      let mode = 'pause';
+      if (!this.isPaused) {
+        const front = await this.see(() => this.eyes.front(this.flow.process));
+        this.check();
+        if (front && same(front.process, this.flow.process) && front.w > 0) {
+          this.window = front;
+          break;
+        }
+        mode = 'away';
+      }
+      if (since === null) {
+        since = this.now();
+        if (this.keys.size || this.button) {
+          await this.hands.release();
+          this.button = 0;
+          this.released += 1;
+        }
+      }
+      this.set({ mode });
+      await this.nap(FRONT_POLL_MS);
+    }
+    this.set({ mode: 'run' });
+    if (since !== null) {
+      this.awayMs += this.now() - since;
+      for (const code of this.keys) await this.hands.key(code, true);
+    }
+  }
+
+  /** Runs a finder call. Answers null when the window is just not there right now. */
+  async see(call) {
+    try {
+      return await call();
+    } catch (err) {
+      if (err.code === 'NOT_FRONT' || err.code === 'NO_WINDOW') return null;
+      throw new FlowEnd(err.message);
+    }
+  }
+
+  /** Waits, not counting the time while the flow is paused or its window is away */
+  async rest(ms) {
+    let left = ms;
+    while (left > 0) {
+      await this.gate();
+      const startedAt = this.now();
+      await this.nap(Math.min(left, FRONT_POLL_MS));
+      left -= Math.max(1, this.now() - startedAt);
+    }
+  }
+
+  async look(query) {
+    for (;;) {
+      await this.gate();
+      const result = await this.see(() => this.eyes.find(query));
+      this.check();
+      if (result) return result;
+      await this.nap(FRONT_POLL_MS);
+    }
+  }
+
+  // --- Blocks ---
+  async runList(blocks) {
+    try {
+      for (const block of blocks) {
+        await this.gate();
+        this.set({ blockId: block.id });
+        await this[`do${block.type}`](block);
+      }
+    } catch (err) {
+      if (!(err instanceof SkipRest)) throw err;
+      this.log(err.message, 'skip');
+    }
+  }
+
+  async doIF(block) {
+    const query = toQuery(this.flow, block);
+    const startedAt = this.now();
+    const awayBefore = this.awayMs;
+    let result;
+    for (;;) {
+      result = await this.look(query);
+      const waited = this.now() - startedAt - (this.awayMs - awayBefore);
+      if (result.met || waited >= block.waitMs) break;
+      await this.nap(Math.min(POLL_MS, block.waitMs - waited));
+    }
+    const scores = result.scores.map((s, i) => `picture ${i + 1}: ${percent(s)}`).join(', ');
+    this.log(`${result.met ? 'Yes' : 'No'} (${scores})`, result.met ? 'yes' : 'no');
+    if (result.met && result.spot) this.found.set(block.id, result.spot);
+    else this.found.delete(block.id);
+    await this.runList(result.met ? block.then : block.else);
+  }
+
+  async doREPEAT(block) {
+    const rounds = block.forever ? Infinity : block.count;
+    for (let i = 1; i <= rounds; i++) await this.atLeast(MIN_ROUND_MS, () => this.runList(block.body));
+  }
+
+  async doWAIT(block) {
+    const ms = Math.max(0, Math.round(block.ms + (this.random() * 2 - 1) * block.jitter));
+    this.log(`Wait ${ms} ms`);
+    await this.rest(ms);
+  }
+
+  async doSTOP() {
+    throw new FlowEnd('Stopped by the Stop block.', false);
+  }
+
+  async key(code, isDown) {
+    if (isDown) this.keys.add(code);
+    else this.keys.delete(code);
+    await this.hands.key(code, isDown);
+  }
+
+  async doKEY(block) {
+    const { code, label } = resolveKey(block.key);
+    this.log({ TAP: `Press ${label}`, DOWN: `Hold ${label}`, UP: `Release ${label}` }[block.action]);
+    if (block.action !== 'UP') await this.key(code, true);
+    if (block.action === 'TAP') await this.rest(block.duration);
+    if (block.action !== 'DOWN') await this.key(code, false);
+  }
+
+  async doMACRO(block) {
+    const macro = this.profiles.find((p) => p.id === block.macroId);
+    if (!macro) throw new FlowEnd('The macro of this flow was deleted.');
+    this.log(`Run macro "${macro.name}"${block.loops > 1 ? `, ${block.loops} times` : ''}`);
+    for (let loop = 0; loop < block.loops; loop++) {
+      for (const step of macro.steps) {
+        await this.gate();
+        const { code } = resolveKey(step.key);
+        const ms = Math.max(5, Math.round(step.duration + (this.random() * 2 - 1) * step.jitter));
+        if (step.action === 'TAP' || step.action === 'DOWN') await this.key(code, true);
+        if (step.action === 'TAP' || step.action === 'DELAY') await this.rest(ms);
+        if (step.action === 'TAP' || step.action === 'UP') await this.key(code, false);
+        await this.nap(MACRO_STEP_GAP_MS);
+      }
+    }
+    // The board does the same at the end of a macro
+    for (const code of [...this.keys]) await this.key(code, false);
+  }
+
+  async doSCROLL(block) {
+    this.log(`Scroll ${block.amount > 0 ? 'up' : 'down'} ${Math.abs(block.amount)}`);
+    const step = Math.sign(block.amount);
+    for (let i = 0; i < Math.abs(block.amount); i++) {
+      await this.gate();
+      await this.hands.wheel(step);
+      await this.nap(20);
+    }
+  }
+
+  async doMOVE(block) {
+    const { x, y, name } = await this.reach(block);
+    this.log(`Move the mouse to ${name} (${x}, ${y})`);
+  }
+
+  async doCLICK(block) {
+    const { x, y, name } = await this.reach(block);
+    await this.checkUnder(x, y);
+    const code = BUTTON_CODES[block.button];
+    for (let i = 0; i < (block.double ? 2 : 1); i++) {
+      if (i > 0) await this.nap(DOUBLE_GAP_MS);
+      await this.press(code);
+      await this.nap(CLICK_MS);
+      await this.letGo(code);
+    }
+    this.log(`${block.double ? 'Double-click' : 'Click'}${block.button === 'left' ? '' : ` (${block.button})`} on ${name} (${x}, ${y})`);
+  }
+
+  async doDRAG(block) {
+    const from = await this.reach(block);
+    await this.checkUnder(from.x, from.y);
+    const { to } = block;
+    const end = to.kind === 'point' ? this.pointInWindow(to.point) : { x: from.x + to.dx, y: from.y + to.dy };
+    const code = BUTTON_CODES[block.button];
+    const releasedBefore = this.released;
+    await this.press(code);
+    await this.nap(CLICK_MS);
+    await this.moveTo(end.x, end.y);
+    await this.nap(CLICK_MS);
+    if (this.released !== releasedBefore) throw new SkipRest('The drag was interrupted. The rest of this part is skipped.');
+    await this.letGo(code);
+    this.log(`Drag from ${from.name} (${from.x}, ${from.y}) to (${end.x}, ${end.y})`);
+  }
+
+  // --- Mouse ---
+  async press(code) {
+    this.button |= code;
+    await this.hands.button(code, true);
+  }
+  async letGo(code) {
+    this.button &= ~code;
+    await this.hands.button(code, false);
+  }
+
+  pointInWindow({ x, y }) {
+    const w = this.window;
+    return { x: Math.round(w.x + x * (w.w - 1)), y: Math.round(w.y + y * (w.h - 1)) };
+  }
+
+  /** Brings the mouse to the block's place and answers where that is */
+  async reach(block) {
+    const { place } = block;
+    if (place.kind === 'here') {
+      await this.gate();
+      return { ...(await this.see(() => this.eyes.cursor())), name: 'the mouse position' };
+    }
+    if (place.kind === 'point') {
+      await this.gate();
+      const spot = this.pointInWindow(place.point);
+      await this.moveTo(spot.x, spot.y);
+      return { ...spot, name: 'the fixed spot' };
+    }
+
+    const source = sourceOf(this.flow, block.id);
+    if (!source || !this.found.has(source.id)) throw new SkipRest('No picture was found before this. The rest of this part is skipped.');
+    const query = toQuery(this.flow, source, { lower: LOWER_FOR_RECHECK });
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const spot = this.found.get(source.id);
+      const x = Math.round(spot.x + spot.w / 2 + place.dx);
+      const y = Math.round(spot.y + spot.h / 2 + place.dy);
+      await this.moveTo(x, y);
+      await this.nap(HOVER_MS);
+
+      const still = await this.look({ ...query, at: { x: spot.x, y: spot.y, reach: RECHECK_REACH } });
+      if (still.met) return { x, y, name: 'the found picture' };
+      // It may have moved, for example because a list scrolled
+      const again = await this.look(toQuery(this.flow, source));
+      if (!again.met || !again.spot) break;
+      this.found.set(source.id, again.spot);
+    }
+    this.found.delete(source.id);
+    throw new SkipRest('The picture is gone, so nothing was clicked. The rest of this part is skipped.');
+  }
+
+  async checkUnder(x, y) {
+    await this.gate();
+    const at = await this.see(() => this.eyes.at(x, y));
+    this.check();
+    if (!at || !same(at.process, this.flow.process)) {
+      throw new SkipRest(`${at?.process ? `"${at.process}"` : 'Something else'} covers that spot, so nothing was clicked. The rest of this part is skipped.`);
+    }
+  }
+
+  /**
+   * The board can only push the mouse by some distance, and Windows changes that distance (pointer
+   * speed, acceleration). So push, look where the mouse really is, and correct until it is there.
+   */
+  async moveTo(x, y) {
+    if (this.hands.isDry) return;
+    let gain = 1;
+    let stuck = 0;
+    let slides = 0;  // pushes in a row that only slid along the edge of a screen
+    let nearTries = 0;
+    let ways = null; // ways around a corner that were not tried yet
+    let way = null;  // the one being used
+    for (let tries = 0; tries < (ways ? MAX_TRIES_AROUND : MAX_TRIES); tries++) {
+      await this.gate();
+      const at = await this.see(() => this.eyes.cursor());
+      const dx = x - at.x;
+      const dy = y - at.y;
+      const distance = Math.hypot(dx, dy);
+      // At a high pointer speed the smallest push is already 3 pixels, so "exact" may not exist
+      const allowed = nearTries < 8 ? 0 : nearTries < 16 ? 1 : 2;
+      if (Math.max(Math.abs(dx), Math.abs(dy)) <= allowed) return;
+
+      const isNear = distance <= NEAR_PX;
+      // Going along one axis ends when the place is reached or passed there, so surely on its screen
+      if (way && !way.back && Math.sign(way.along === 'x' ? dx : dy) !== way.sign) way = null;
+      let px;
+      let py;
+      if (way?.back) {
+        const push = way.back * BACK_OFF;
+        px = way.along === 'x' ? 0 : push;
+        py = way.along === 'x' ? push : 0;
+        way = { along: way.along, sign: Math.sign(way.along === 'x' ? dx : dy) };
+      } else if (isNear) {
+        nearTries += 1;
+        const step = 1 + Math.floor(stuck / 4);
+        px = Math.abs(dx) > allowed ? Math.sign(dx) * step : 0;
+        py = Math.abs(dy) > allowed ? Math.sign(dy) * step : 0;
+      } else {
+        const wx = way?.along === 'y' ? 0 : dx;
+        const wy = way?.along === 'x' ? 0 : dy;
+        const length = Math.hypot(wx, wy);
+        // A little short on purpose: coming back from too far takes longer
+        // After a push without effect a shorter one: a long one may end outside of all screens
+        const push = Math.min((0.85 * length) / gain, MAX_STEP / (1 + stuck));
+        px = Math.round((wx / length) * push);
+        py = Math.round((wy / length) * push);
+        if (!px && !py) {
+          if (Math.abs(wx) >= Math.abs(wy)) px = Math.sign(wx);
+          else py = Math.sign(wy);
+        }
+      }
+      await this.hands.move(px, py);
+      const next = await this.settle(at, isNear ? SETTLE_NEAR_MS : SETTLE_MS);
+      const moved = Math.hypot(next.x - at.x, next.y - at.y);
+      // Sliding along an edge: go all the way in that direction first. The next screen may only begin there.
+      const isXBlocked = Math.abs(px) >= SMALL_PUSH && next.x === at.x;
+      const isYBlocked = Math.abs(py) >= SMALL_PUSH && next.y === at.y;
+      slides = moved > 0 && (isXBlocked || isYBlocked) ? slides + 1 : 0;
+      if (slides >= BLOCKED_AFTER && !way) way = isXBlocked ? { along: 'y', sign: Math.sign(dy) } : { along: 'x', sign: Math.sign(dx) };
+      if (moved === 0) {
+        stuck += 1;
+        const isSmall = Math.hypot(px, py) < SMALL_PUSH;
+        if (isSmall) gain = Math.max(0.1, gain / 2);
+        if (stuck >= (isSmall ? SMALL_BLOCKED_AFTER : BLOCKED_AFTER)) {
+          ways ||= waysAround(dx, dy);
+          if (!ways.length) break;
+          way = ways.shift();
+          stuck = 0;
+          gain = 1;
+        }
+      } else {
+        stuck = 0;
+        if (!isNear) gain = Math.min(8, Math.max(0.1, moved / Math.hypot(px, py)));
+      }
+    }
+    throw new FlowEnd('The mouse did not get to its place. Check that the board is paired with this PC, and that nothing else moves the mouse.');
+  }
+
+  /** Waits until a push has arrived and the mouse stands still again */
+  async settle(before, ms) {
+    const until = this.now() + ms;
+    let last = before;
+    while (this.now() < until) {
+      await this.sleep(8);
+      this.check();
+      const at = await this.see(() => this.eyes.cursor());
+      const hasMoved = at.x !== before.x || at.y !== before.y;
+      if (hasMoved && at.x === last.x && at.y === last.y) return at;
+      last = at;
+    }
+    return last;
+  }
+}

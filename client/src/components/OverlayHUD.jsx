@@ -19,6 +19,7 @@ export function OverlayHUD() {
   const [guard, setGuard] = useState(() => focusGuardService.getState());
   const [profile, setProfile] = useState(getTargetProfile);
   const [focusWindow, setFocusWindow] = useState({ process: '', title: '', isSelf: false });
+  const [flow, setFlow] = useState(null); // the running flow, as told by the main window
 
   useEffect(() => {
     const api = window.electronAPI;
@@ -30,6 +31,7 @@ export function OverlayHUD() {
       profileStorage.onChange(() => setProfile(getTargetProfile())),
       api?.onMessage((message) => {
         if (message?.type === 'guard') focusGuardService.setMirroredAutoPause(message.isAutoPaused);
+        else if (message?.type === 'flow') setFlow(message.flow);
       }),
       api?.onFocusChanged(showFocus)
     ];
@@ -48,6 +50,28 @@ export function OverlayHUD() {
     sendToMainWindow('STOP');
     window.electronAPI?.hideOverlay();
   };
+
+  if (flow) {
+    const isFlowPaused = flow.mode === 'pause';
+    return (
+      <div className={`hud ${flow.mode === 'run' ? 'running' : 'paused'}`}>
+        <div className="hud-top">
+          <i className="state-dot" />
+          <span id="hud-state" className="hud-state">{isFlowPaused ? 'Paused' : flow.mode === 'away' ? 'Waiting' : flow.isDry ? 'Trying' : 'Running'}</span>
+          <span className="hud-name ellipsis">{flow.name}</span>
+          <button type="button" className="btn quiet icon" onClick={() => window.electronAPI?.hideOverlay()} aria-label="Hide this panel" title="Hide this panel"><X size={14} /></button>
+        </div>
+        <div className="hud-mid">
+          <span className="hud-count">Round <b>{flow.round}</b></span>
+          <button id="hud-pause" type="button" className={`btn ${isFlowPaused ? 'run' : 'pause'}`} onClick={() => sendToMainWindow(isFlowPaused ? 'RESUME' : 'PAUSE')}>
+            {isFlowPaused ? <Play size={12} fill="currentColor" /> : <Pause size={12} fill="currentColor" />} {isFlowPaused ? 'Resume' : 'Pause'}
+          </button>
+          <button id="hud-stop" type="button" className="btn stop" onClick={stop} title="Stop the flow and hide this panel"><Square size={11} fill="currentColor" /> Stop</button>
+        </div>
+        <div className="hud-guard"><span id="hud-flow-text" className="ellipsis small muted">{flow.mode === 'away' ? `Open ${flow.process} to go on` : flow.text}</span></div>
+      </div>
+    );
+  }
 
   return (
     <div className={`hud ${mood}`}>

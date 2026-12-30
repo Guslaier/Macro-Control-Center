@@ -33,6 +33,8 @@ private:
     void handleCommand(const char* payload) {
         if (strcmp(payload, "RUN") == 0) {
             reply(macroEngine.start(), "RUN_OK");
+        } else if (strcmp(payload, "LIVE") == 0) {
+            reply(macroEngine.startLive(), "LIVE_OK");
         } else if (strcmp(payload, "STOP") == 0) {
             macroEngine.stop();
             sendPacket("ACK", "STOP_OK");
@@ -44,7 +46,7 @@ private:
             broadcastTelemetry(true);
         } else if (strcmp(payload, "INFO") == 0) {
             char buffer[96];
-            snprintf(buffer, sizeof(buffer), "{\"fw\":\"%s\",\"maxSteps\":%d,\"rx\":%d}",
+            snprintf(buffer, sizeof(buffer), "{\"fw\":\"%s\",\"maxSteps\":%d,\"rx\":%d,\"live\":1}",
                 FIRMWARE_VERSION, MAX_MACRO_STEPS, SERIAL_RX_BUFFER_SIZE);
             sendPacket("INFO", buffer);
         } else if (strcmp(payload, "UNSTICK") == 0 || strcmp(payload, "RELEASE") == 0) {
@@ -53,6 +55,22 @@ private:
         } else {
             sendPacket("ERR", "UNKNOWN_CMD");
         }
+    }
+
+    // "<number> <action> [a] [b]". Answered with DONE:<number>, or FAIL:<number> <reason>.
+    void handleLive(const char* payload) {
+        unsigned long number = 0;
+        char verb[8] = "";
+        long a = 0, b = 0;
+        if (sscanf(payload, "%lu %7s %ld %ld", &number, verb, &a, &b) < 2) {
+            sendPacket("ERR", "MALFORMED_PACKET");
+            return;
+        }
+        const char* error = macroEngine.live(verb, a, b);
+        char answer[48];
+        if (error) snprintf(answer, sizeof(answer), "%lu %s", number, error);
+        else snprintf(answer, sizeof(answer), "%lu", number);
+        sendPacket(error ? "FAIL" : "DONE", answer);
     }
 
     void handleSync(const char* jsonPayload) {
@@ -154,6 +172,8 @@ private:
 
         if (strcmp(header, "CMD") == 0) {
             handleCommand(payload);
+        } else if (strcmp(header, "DO") == 0) {
+            handleLive(payload);
         } else if (strcmp(header, "SYNC") == 0) {
             handleSync(payload);
         } else if (strcmp(header, "PING") == 0) {
@@ -187,7 +207,7 @@ public:
 
     void updateStatusLed() {
         uint8_t state = macroEngine.getState();
-        bool isOn = state == STATE_RUNNING || (state == STATE_PAUSED && (millis() / 250) % 2 == 0);
+        bool isOn = state == STATE_RUNNING || state == STATE_LIVE || (state == STATE_PAUSED && (millis() / 250) % 2 == 0);
         digitalWrite(PIN_STATUS_LED, isOn ? HIGH : LOW);
     }
 
@@ -211,6 +231,7 @@ public:
             if (telem.state == STATE_RUNNING) stateStr = "run";
             else if (telem.state == STATE_PAUSED) stateStr = "pause";
             else if (telem.state == STATE_STOPPED) stateStr = "stop";
+            else if (telem.state == STATE_LIVE) stateStr = "live";
 
             char buffer[256];
             snprintf(buffer, sizeof(buffer),

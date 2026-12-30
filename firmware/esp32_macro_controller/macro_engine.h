@@ -149,7 +149,7 @@ public:
     }
 
     bool isActive() const {
-        return state == STATE_RUNNING || state == STATE_PAUSED;
+        return state == STATE_RUNNING || state == STATE_PAUSED || state == STATE_LIVE;
     }
 
     // The commands below return NULL when they worked, otherwise the error code for the app
@@ -170,6 +170,7 @@ public:
 
     const char *start() {
         Lock lock(mutex);
+        if (state == STATE_LIVE) return "BUSY";
         if (profile.stepCount == 0) return "EMPTY_PROFILE";
         if (!isHostAlive()) return "HOST_NOT_CONNECTED";
         if (!hidController.isConnected()) return "BLE_NOT_CONNECTED";
@@ -178,6 +179,51 @@ public:
         currentStepIndex = 0;
         currentLoopCount = 0;
         setState(STATE_RUNNING);
+        return NULL;
+    }
+
+    // --- Live mode: the app decides every step ---
+    // STOP, the BOOT button and the watchdog all end live mode. Commands that were still on
+    // their way are then refused, so nothing is pressed after a stop.
+    const char *startLive() {
+        Lock lock(mutex);
+        if (state == STATE_RUNNING || state == STATE_PAUSED) return "BUSY";
+        if (!isHostAlive()) return "HOST_NOT_CONNECTED";
+        if (!hidController.isConnected()) return "BLE_NOT_CONNECTED";
+        clearTrackedKeys();
+        hidController.releaseAll();
+        setState(STATE_LIVE);
+        return NULL;
+    }
+
+    const char *live(const char *verb, long a, long b) {
+        Lock lock(mutex);
+        if (state != STATE_LIVE || g_killRequested) return "NOT_LIVE";
+        if (!hidController.isConnected()) {
+            stop();
+            return "BLE_NOT_CONNECTED";
+        }
+        if (strcmp(verb, "KDOWN") == 0 || strcmp(verb, "KUP") == 0) {
+            if (a < 1 || a > 255) return "BAD_VALUE";
+            if (verb[1] == 'D') {
+                trackKeyDown((uint16_t)a);
+                hidController.pressKey((uint16_t)a);
+            } else {
+                trackKeyUp((uint16_t)a);
+                hidController.releaseKey((uint16_t)a);
+            }
+        } else if (strcmp(verb, "MOVE") == 0) {
+            if (labs(a) > MAX_LIVE_MOVE || labs(b) > MAX_LIVE_MOVE) return "BAD_VALUE";
+            hidController.moveMouse((int16_t)a, (int16_t)b);
+        } else if (strcmp(verb, "MDOWN") == 0 || strcmp(verb, "MUP") == 0) {
+            if (a != 1 && a != 2 && a != 4) return "BAD_VALUE";
+            hidController.setMouseButton((uint8_t)a, verb[1] == 'D');
+        } else if (strcmp(verb, "WHEEL") == 0) {
+            if (labs(a) > MAX_LIVE_SCROLL) return "BAD_VALUE";
+            hidController.scrollMouse((int8_t)a);
+        } else {
+            return "UNKNOWN_ACTION";
+        }
         return NULL;
     }
 

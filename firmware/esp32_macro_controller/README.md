@@ -1,6 +1,6 @@
 # ESP32 BLE HID Macro Controller Firmware
 
-Firmware for ESP32-WROOM acting as a Bluetooth keyboard (BLE HID) with multi-core FreeRTOS scheduling.
+Firmware for ESP32-WROOM acting as a Bluetooth keyboard and mouse (BLE HID) with multi-core FreeRTOS scheduling.
 
 ## Architectural Highlights
 1. **FreeRTOS Dual-Task Architecture**:
@@ -21,6 +21,9 @@ Firmware for ESP32-WROOM acting as a Bluetooth keyboard (BLE HID) with multi-cor
    - BLE Disconnect Watchdog: pauses the macro and releases all keys if the BLE connection drops.
    - One lock covers every state change and key press, so no key can go down after a stop.
    - Serial writes never block.
-6. **Status LED** (GPIO 2): on while running, blinking while paused.
+6. **Live Mode** (since 2.2.0):
+   - After `CMD:LIVE` the app sends single key and mouse actions, and the board answers each one. The app uses this for flows.
+   - Nothing is written to flash. The kill switch, the host watchdog and `CMD:STOP` end it and release everything.
+7. **Status LED** (GPIO 2): on while running or in live mode, blinking while paused.
 
 The serial protocol and the flashing steps are described in the [main README](../../README.md).

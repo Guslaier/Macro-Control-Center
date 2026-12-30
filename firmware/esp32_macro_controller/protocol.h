@@ -24,7 +24,8 @@ enum SystemState {
     STATE_IDLE = 0,
     STATE_RUNNING,
     STATE_PAUSED,
-    STATE_STOPPED
+    STATE_STOPPED,
+    STATE_LIVE              // The app sends every key press and mouse action itself (flows)
 };
 
 // Single Macro Step

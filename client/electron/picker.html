@@ -1,0 +1,194 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>Pick on screen</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { height: 100%; overflow: hidden; background: #1a1e26; color: #e9ebf0; font: 14px/1.45 'Segoe UI Variable Text', 'Segoe UI', 'Leelawadee UI', sans-serif; user-select: none; }
+  #image { position: fixed; inset: 0; width: 100vw; height: 100vh; pointer-events: none; }
+  #shade { position: fixed; inset: 0; background: rgb(12 14 19 / 0.35); }
+  body.drag #shade, body.point #shade { cursor: crosshair; }
+  .frame { position: fixed; border: 2px solid #8fb3ff; box-shadow: 0 0 0 1px rgb(0 0 0 / 0.55); pointer-events: none; }
+  .frame.clear { backdrop-filter: brightness(1.5); }
+  .frame.good { border-color: #56c990; }
+  .frame.bad { border-color: #f57f79; }
+  .frame.choice { border-style: dashed; border-color: #efb955; pointer-events: auto; cursor: pointer; }
+  .frame.choice:hover, .frame.choice:focus-visible { border-style: solid; background: rgb(239 185 85 / 0.25); outline: none; }
+  .frame b { position: absolute; left: -2px; bottom: 100%; padding: 1px 6px; border-radius: 4px 4px 0 0; background: #8fb3ff; color: #10192e; font-size: 12px; font-weight: 600; white-space: nowrap; }
+  .frame.low b { bottom: auto; top: 100%; border-radius: 0 0 4px 4px; }
+  .frame.good b { background: #56c990; color: #0c2117; }
+  .frame.bad b { background: #f57f79; color: #2c0906; }
+  .frame.choice b { background: #efb955; color: #2a1c02; }
+  #bar { position: fixed; left: 50%; top: 12px; translate: -50% 0; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px 12px; max-width: calc(100vw - 16px); padding: 10px 14px; border: 1px solid #4a5365; border-radius: 9px; background: #222731; box-shadow: 0 10px 28px rgb(0 0 0 / 0.5); }
+  #bar.bottom { top: auto; bottom: 12px; }
+  #text { max-width: 460px; }
+  #text.error { color: #ffb3ae; }
+  #text.good { color: #7fdcae; }
+  button { height: 32px; padding: 0 13px; border: 1px solid #4a5365; border-radius: 6px; background: #2b313d; color: inherit; font: inherit; font-weight: 600; cursor: pointer; }
+  button:hover { background: #343b49; }
+  button:focus-visible { outline: 2px solid #8fb3ff; outline-offset: 1px; }
+  button.primary { border-color: #8fb3ff; background: #8fb3ff; color: #10192e; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<img id="image" alt="">
+<div id="shade"></div>
+<div id="frames"></div>
+<div id="bar" role="status">
+  <span id="text"></span>
+  <button id="move" type="button" title="Move this bar out of the way" aria-label="Move this bar out of the way">↕</button>
+  <button id="again" type="button" hidden>Start over</button>
+  <button id="cancel" type="button">Cancel</button>
+  <button id="use" type="button" class="primary" hidden>Use this</button>
+</div>
+<script>
+  const $ = (id) => document.getElementById(id);
+  const image = $('image');
+  const PERCENT = (v) => `${Math.floor(v * 100)}%`;
+  let view = null;
+  let kept = [];          // finished pictures, or the one area
+  let drag = null;
+  let isWorking = false;
+
+  const say = (text, kind = '') => { $('text').textContent = text; $('text').className = kind; };
+  // The still image has the real pixels of the window, the page may be scaled
+  const toReal = (v) => v * image.naturalWidth / innerWidth;
+  const toPage = (v) => v * innerWidth / image.naturalWidth;
+
+  function addFrame({ x, y, w, h }, kind, label) {
+    const el = document.createElement('div');
+    el.className = `frame ${kind}`;
+    Object.assign(el.style, { left: `${toPage(x)}px`, top: `${toPage(y)}px`, width: `${toPage(w)}px`, height: `${toPage(h)}px` });
+    if (label) {
+      el.appendChild(document.createElement('b')).textContent = label;
+      if (toPage(y) < 24) el.classList.add('low');
+    }
+    $('frames').appendChild(el);
+    return el;
+  }
+
+  const HINTS = {
+    capture: 'Drag a frame around the thing to look for, such as a button or an icon.',
+    area: 'Drag a frame around the part to search in.',
+    point: 'Click the spot.'
+  };
+
+  function showKept() {
+    $('frames').replaceChildren();
+    kept.forEach((r, i) => addFrame(r, 'good clear', view.mode === 'capture' ? `Picture ${i + 1}` : 'Search here'));
+    $('again').hidden = $('use').hidden = kept.length === 0;
+    if (kept.length === 0) say(HINTS[view.mode]);
+    else if (view.mode === 'capture' && kept.length < view.max) say('Safer: drag a second picture near it. Then it only acts when both are there.');
+    else say('Ready.');
+  }
+
+  const close = (answer) => picker.send('close', answer);
+  $('cancel').onclick = () => close(null);
+  $('again').onclick = () => { kept = []; showKept(); };
+  $('move').onclick = () => $('bar').classList.toggle('bottom');
+  $('use').onclick = () => {
+    if (view.mode === 'area') {
+      const [r] = kept;
+      close({ x: r.x / image.naturalWidth, y: r.y / image.naturalHeight, w: r.w / image.naturalWidth, h: r.h / image.naturalHeight });
+    } else {
+      close(kept);
+    }
+  };
+  addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') close(null);
+    if (e.key === 'Enter' && !$('use').hidden && document.activeElement?.tagName !== 'BUTTON') $('use').click();
+  });
+
+  function dragRect(e) {
+    const x = Math.max(0, Math.min(drag.x, e.clientX)), y = Math.max(0, Math.min(drag.y, e.clientY));
+    const right = Math.min(innerWidth, Math.max(drag.x, e.clientX)), bottom = Math.min(innerHeight, Math.max(drag.y, e.clientY));
+    return { x: Math.round(toReal(x)), y: Math.round(toReal(y)), w: Math.round(toReal(right - x)), h: Math.round(toReal(bottom - y)) };
+  }
+
+  $('shade').onpointerdown = (e) => {
+    if (e.button !== 0 || isWorking || !view) return;
+    if (view.mode === 'point') {
+      close({ x: toReal(e.clientX) / image.naturalWidth, y: toReal(e.clientY) / image.naturalHeight });
+      return;
+    }
+    if (view.mode === 'test') return;
+    if (view.mode === 'area' || kept.length >= view.max) kept = view.mode === 'area' ? [] : kept.slice(0, -1);
+    showKept();
+    drag = { x: e.clientX, y: e.clientY, el: addFrame({ x: 0, y: 0, w: 0, h: 0 }, 'clear') };
+    $('shade').setPointerCapture(e.pointerId);
+    $('bar').classList.toggle('bottom', e.clientY < innerHeight / 2); // never under the frame
+  };
+  $('shade').onpointermove = (e) => {
+    if (!drag) return;
+    drag.el.remove();
+    const r = dragRect(e);
+    drag.el = addFrame(r, 'clear', `${r.w} × ${r.h}`);
+  };
+  $('shade').onpointerup = async (e) => {
+    if (!drag) return;
+    const rect = dragRect(e);
+    drag.el.remove();
+    drag = null;
+    if (rect.w < 8 || rect.h < 8) return say('That is too small. Drag a larger frame.', 'error');
+    if (view.mode === 'area') {
+      kept = [rect];
+      return showKept();
+    }
+    isWorking = true;
+    const picture = await picker.send('crop', rect);
+    isWorking = false;
+    if (!picture || picture.error) return say(picture?.error || 'That did not work. Try again.', 'error');
+    kept = [...kept, picture];
+    return showKept();
+  };
+
+  // --- Test: shows what is found, and lets the user point out a picture that changed its size ---
+  async function runTest() {
+    say('Looking…');
+    const result = await picker.send('search');
+    if (!result || result.error) return say(result?.error || 'The test failed.', 'error');
+    $('cancel').textContent = 'Close';
+    const missing = [];
+    result.items.forEach((item, i) => {
+      const name = `Picture ${i + 1}`;
+      const best = item.matches[0];
+      if (item.isKnownSize) addFrame(best, item.not ? 'bad' : 'good', `${name}: ${PERCENT(best.score)}`);
+      else if (!item.not) missing.push([item, i, name]);
+    });
+    const chosen = [];
+    missing.forEach(([item, index, name]) => {
+      item.matches.filter((m) => m.score > 0.35).slice(0, 4).forEach((m) => {
+        const el = addFrame(m, 'choice', `${name}? ${PERCENT(m.score)}`);
+        el.tabIndex = 0;
+        el.setAttribute('role', 'button');
+        el.onclick = async () => {
+          const picture = await picker.send('crop', m);
+          if (!picture || picture.error) return say(picture?.error || 'That did not work.', 'error');
+          chosen.push({ index, picture });
+          close(chosen);
+        };
+        el.onkeydown = (e) => { if (e.key === 'Enter') el.click(); };
+      });
+    });
+    const names = `${missing.map(([, , name]) => name).join(' and ')} ${missing.length > 1 ? 'were' : 'was'} not found`;
+    if (result.met) say('Everything fits. The flow would continue with "Then".', 'good');
+    else if (!missing.length) say('The pictures were checked, but the conditions are not met.', 'error');
+    else if ($('frames').querySelector('.choice')) say(`${names}. If a dashed frame shows the right place, click it to remember that look too.`, 'error');
+    else say(`${names} in this window.`, 'error');
+  }
+
+  picker.send('ready').then(async (data) => {
+    view = data;
+    document.body.className = view.mode === 'point' ? 'point' : view.mode === 'test' ? 'test' : 'drag';
+    image.src = view.image;
+    await image.decode().catch(() => {});
+    if (view.mode !== 'test') showKept();
+    await picker.send('shown');
+    if (view.mode === 'test') runTest();
+  });
+</script>
+</body>
+</html>

@@ -12,7 +12,7 @@ export const ACTIONS = ['TAP', 'DOWN', 'UP', 'DELAY'];
 export const LOOP_MODES = ['infinite', 'count', 'once'];
 
 // Limits of the original firmware. A newer board reports its own through CMD:INFO.
-export const DEFAULT_LIMITS = { fw: null, rx: 2048, maxSteps: MAX_STEPS };
+export const DEFAULT_LIMITS = { fw: null, rx: 2048, maxSteps: MAX_STEPS, live: false };
 
 // The firmware pauses about this long between two steps
 const STEP_OVERHEAD_MS = 5;

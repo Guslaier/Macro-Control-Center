@@ -3,7 +3,7 @@
 
 #include <Arduino.h>
 
-#define FIRMWARE_VERSION      "2.1.0"
+#define FIRMWARE_VERSION      "2.2.0"
 
 // Hardware Pin Definitions
 #define PIN_KILL_SWITCH       0     // ESP32 BOOT button (Active LOW)
@@ -21,6 +21,10 @@
 // Macro Limitations
 #define MAX_MACRO_STEPS       128
 #define MAX_PROFILE_NAME_LEN  32
+
+// Live commands (used by flows): the largest mouse movement and scroll in one command
+#define MAX_LIVE_MOVE         4000
+#define MAX_LIVE_SCROLL       50
 
 // BLE HID Spoofing Defaults (Mimic standard market wireless keyboards)
 #define DEFAULT_DEVICE_NAME   "Logitech MX Keys Wireless"

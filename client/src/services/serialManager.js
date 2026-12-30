@@ -6,6 +6,8 @@ const HEARTBEAT_MS = 500; // the board stops the macro after 2s without one
 const RECONNECT_MS = 3000;
 const SYNC_TIMEOUT_MS = 4000;
 const NO_REPLY_WARNING_MS = 6000;
+const LIVE_START_TIMEOUT_MS = 2000;
+const LIVE_TIMEOUT_MS = 1500;
 const PORT_OPEN_PULSE_MS = 1500; // opening the port briefly pulls the board's BOOT line low
 
 const OFFLINE_TELEMETRY = { state: 'idle', step: 0, total: 0, loop: 0, target: 0, j_ms: 0, ble: 0 };
@@ -22,11 +24,12 @@ const BOARD_ERRORS = {
   RX_BUF_OVERFLOW: 'The macro is too large for this board.',
   MAX_STEPS_EXCEEDED: 'The macro has too many steps for this board.',
   FLASH_WRITE_FAIL: 'The board could not save the macro.',
-  INVALID_JSON: 'The macro arrived damaged. Try again.'
+  INVALID_JSON: 'The macro arrived damaged. Try again.',
+  NOT_LIVE: 'The board stopped.'
 };
 const SYNC_ERRORS = new Set(['EMPTY_STEPS', 'BUSY', 'RX_BUF_OVERFLOW', 'MAX_STEPS_EXCEEDED', 'FLASH_WRITE_FAIL', 'INVALID_JSON']);
 
-const PROTOCOL_LINE = /^(STAT|ACK|ERR|WARN|INFO):/;
+const PROTOCOL_LINE = /^(STAT|ACK|ERR|WARN|INFO|DONE|FAIL):/;
 const BOOT_LINE = /^(ets [A-Z][a-z]{2} |rst:0x)/; // printed by the ESP32 itself when it restarts
 
 const native = () => (typeof window !== 'undefined' && window.electronAPI?.connectSerial ? window.electronAPI : null);
@@ -50,6 +53,9 @@ export class SerialManager {
     this.pendingSync = null;
     this.syncQueue = Promise.resolve();
     this.syncedPacket = null; // exactly what the board has loaded, if known
+    this.pendingLive = null; // waiting for the board to enter live mode
+    this.liveCalls = new Map(); // number -> waiting live command
+    this.liveNumber = 0;
 
     // Web Serial (browser only)
     this.port = null;
@@ -185,6 +191,7 @@ export class SerialManager {
     this.limits = { ...DEFAULT_LIMITS };
     clearTimeout(this.noReplyTimer);
     this.finishSync({ ok: false, error: 'The connection to the board was lost.' });
+    this.failLive('The connection to the board was lost.');
 
     if (this.isConnected) {
       if (status.port) {
@@ -314,12 +321,18 @@ export class SerialManager {
       this.isReady = false;
       this.syncedPacket = null;
       this.finishSync({ ok: false, error: 'The board restarted.' });
+      this.failLive('The board restarted.');
       this.addLog('ERR', 'The board restarted unexpectedly.', { notify: true });
       this.notifyTelemetry(OFFLINE_TELEMETRY);
       this.notifyConnection();
     }
     if (!this.isReady && this.isConnected && PROTOCOL_LINE.test(line)) this.handleBoardReady();
     if (line === 'ACK:PONG' || line === 'ACK:HEARTBEAT') return;
+    if (line.startsWith('DONE:') || line.startsWith('FAIL:')) {
+      const [number, code] = line.slice(5).split(' ');
+      this.finishLiveCall(Number(number), code ? { ok: false, error: BOARD_ERRORS[code] || `The board reported: ${code}` } : { ok: true });
+      return;
+    }
 
     const sep = line.indexOf(':');
     const header = sep === -1 ? '' : line.slice(0, sep);
@@ -355,19 +368,25 @@ export class SerialManager {
         this.limits = {
           fw: info.fw || null,
           rx: Number(info.rx) || DEFAULT_LIMITS.rx,
-          maxSteps: Number(info.maxSteps) || DEFAULT_LIMITS.maxSteps
+          maxSteps: Number(info.maxSteps) || DEFAULT_LIMITS.maxSteps,
+          live: !!info.live // can move the mouse and run flows
         };
         this.notifyConnection();
       } catch (e) {}
     } else if (header === 'ACK') {
       if (payload === 'RUN_OK') this.notifyTelemetry({ state: 'run', step: 1, loop: 0 });
       else if (payload === 'STOP_OK') this.notifyTelemetry({ state: 'stop' });
+      else if (payload === 'LIVE_OK') {
+        this.notifyTelemetry({ state: 'live' });
+        this.finishLiveStart({ ok: true });
+      }
       else if (payload === 'PAUSE_OK') this.notifyTelemetry({ state: 'pause' });
       else if (payload === 'RESUME_OK') this.notifyTelemetry({ state: 'run' });
       else if (payload === 'SYNC_OK') this.finishSync({ ok: true });
     } else if (header === 'ERR') {
       const error = BOARD_ERRORS[payload] || `The board reported: ${payload}`;
-      if (SYNC_ERRORS.has(payload) && this.pendingSync) this.finishSync({ ok: false, error });
+      if (this.pendingLive) this.finishLiveStart({ ok: false, error });
+      else if (SYNC_ERRORS.has(payload) && this.pendingSync) this.finishSync({ ok: false, error });
       else if (BOARD_ERRORS[payload]) this.addLog('ERR', error, { notify: true });
     } else if (header === 'WARN' && payload === 'KILL_SWITCH') {
       this.notifyTelemetry({ state: 'stop' });
@@ -428,7 +447,7 @@ export class SerialManager {
   }
 
   isActive() {
-    return this.telemetry.state === 'run' || this.telemetry.state === 'pause';
+    return ['run', 'pause', 'live'].includes(this.telemetry.state);
   }
 
   /** Stops the macro and waits (up to a second) until the board says it has stopped */
@@ -473,6 +492,55 @@ export class SerialManager {
     const result = await done;
     if (result.ok) this.syncedPacket = packet;
     return result;
+  }
+
+  // --- Live commands (flows): the app decides every key press and mouse movement itself ---
+
+  /** Switches the board to live mode. Nothing is written to its flash. Resolves to { ok, error }. */
+  async startLive() {
+    if (!this.isReady) return { ok: false, error: 'Connect the ESP32 first.' };
+    if (!this.limits.live) return { ok: false, error: 'The board needs firmware 2.2.0 or newer to run flows.' };
+    if (this.isActive() || this.pendingLive) return { ok: false, error: BOARD_ERRORS.BUSY };
+    await this.syncQueue; // a macro may still be on its way to the board
+    const done = new Promise((resolve) => {
+      const timer = setTimeout(() => this.finishLiveStart({ ok: false, error: 'The board did not answer.' }), LIVE_START_TIMEOUT_MS);
+      this.pendingLive = { resolve, timer };
+    });
+    if (!(await this.sendCommand('LIVE'))) this.finishLiveStart({ ok: false, error: 'The board could not be reached.' });
+    return done;
+  }
+
+  finishLiveStart(result) {
+    if (!this.pendingLive) return;
+    const { resolve, timer } = this.pendingLive;
+    this.pendingLive = null;
+    clearTimeout(timer);
+    resolve(result);
+  }
+
+  /** One key or mouse action. Resolves to { ok, error } once the board has done it. */
+  live(action, a = 0, b = 0) {
+    const number = (this.liveNumber += 1);
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => this.finishLiveCall(number, { ok: false, error: 'The board did not answer.' }), LIVE_TIMEOUT_MS);
+      this.liveCalls.set(number, { resolve, timer });
+      this.sendRaw(`DO:${number} ${action} ${a} ${b}\n`, { silent: true }).then((isSent) => {
+        if (!isSent) this.finishLiveCall(number, { ok: false, error: 'The board could not be reached.' });
+      });
+    });
+  }
+
+  finishLiveCall(number, result) {
+    const call = this.liveCalls.get(number);
+    if (!call) return;
+    this.liveCalls.delete(number);
+    clearTimeout(call.timer);
+    call.resolve(result);
+  }
+
+  failLive(error) {
+    this.finishLiveStart({ ok: false, error });
+    for (const number of [...this.liveCalls.keys()]) this.finishLiveCall(number, { ok: false, error });
   }
 
   finishSync(result) {

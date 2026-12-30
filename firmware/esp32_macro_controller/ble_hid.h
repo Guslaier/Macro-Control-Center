@@ -41,12 +41,28 @@ public:
         bleKeyboard.release((uint8_t)key);
     }
 
+    void moveMouse(int16_t x, int16_t y) {
+        bleKeyboard.sendMouse(bleKeyboard.mouseButtons(), x, y, 0);
+    }
+
+    void scrollMouse(int8_t amount) {
+        bleKeyboard.sendMouse(bleKeyboard.mouseButtons(), 0, 0, amount);
+    }
+
+    void setMouseButton(uint8_t button, bool isDown) {
+        uint8_t now = bleKeyboard.mouseButtons();
+        bleKeyboard.sendMouse(isDown ? (now | button) : (now & ~button), 0, 0, 0);
+    }
+
     void releaseAll() {
+        bool hadButtons = bleKeyboard.mouseButtons() != 0;
         bleKeyboard.releaseAll();
+        if (hadButtons) bleKeyboard.sendMouse(0, 0, 0, 0);
         // Repeated in case a packet is lost on the air
         for (uint8_t i = 0; i < 2 && bleKeyboard.isConnected(); i++) {
             delay(6);
             bleKeyboard.releaseAll();
+            if (hadButtons) bleKeyboard.sendMouse(0, 0, 0, 0);
         }
     }
 };

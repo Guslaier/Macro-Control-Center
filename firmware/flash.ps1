@@ -1,11 +1,12 @@
-﻿# สำรองเฟิร์มแวร์เดิมในบอร์ด แล้วแฟลชเวอร์ชัน 2.1.0
+﻿# สำรองเฟิร์มแวร์เดิมในบอร์ด แล้วแฟลชเวอร์ชันใหม่
 #   & "D:\Macro Control Center\firmware\flash.ps1"
 #   -Port COM5     ใช้พอร์ตอื่น
 #   -SkipBackup    ไม่สำรองก่อนแฟลช
-param([string]$Port = 'COM3', [switch]$SkipBackup)
+#   -Version 2.1.0 กลับไปใช้เวอร์ชันก่อน
+param([string]$Port = 'COM3', [switch]$SkipBackup, [ValidateSet('2.1.0', '2.2.0')][string]$Version = '2.2.0')
 
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
-$bin = Join-Path $PSScriptRoot 'build-2.1.0'
+$bin = Join-Path $PSScriptRoot "build-$Version"
 $backup = Join-Path $PSScriptRoot '..\_backup_2026-12-30\board_flash_before_2.1.0.bin'
 $esptool = Get-ChildItem "$env:LOCALAPPDATA\Arduino15\packages\esp32\tools\esptool_py\*\esptool.exe" -ErrorAction SilentlyContinue |
     Select-Object -Last 1 -ExpandProperty FullName
@@ -29,7 +30,7 @@ $common = '--chip', 'esp32', '--port', $Port, '--baud', '460800', '--connect-att
 if ($SkipBackup) {
     Write-Host 'ข้ามการสำรอง'
 } elseif (Test-Path $backup) {
-    Write-Host 'มีไฟล์สำรองอยู่แล้ว ข้ามไปแฟลช'
+    Write-Host "มีไฟล์สำรองของบอร์ดอยู่แล้ว ข้ามไปแฟลชเวอร์ชัน $Version"
 } else {
     Wait-Button 'ขั้นที่ 1/2 สำรองของเดิม: กดปุ่ม FLASH/BOOT ค้างไว้ พอเห็น % วิ่งแล้วปล่อยได้ (ใช้เวลาราว 2 นาที)'
     $part = "$backup.part"
@@ -68,5 +69,8 @@ try {
 } finally {
     $serial.Dispose()
 }
-if ($answer) { Write-Host "สำเร็จ บอร์ดตอบกลับ: $answer" -ForegroundColor Green }
+if ($answer -like "*`"$Version`"*") {
+    Write-Host "สำเร็จ บอร์ดตอบกลับ: $answer" -ForegroundColor Green
+    Write-Host 'ต่อไป: ลบ "Logitech MX Keys Wireless" ออกจาก Bluetooth ของ Windows แล้วจับคู่ใหม่ เพื่อให้ Windows รู้จักเมาส์ของบอร์ด' -ForegroundColor Yellow
+} elseif ($answer) { Write-Host "บอร์ดตอบกลับ แต่ไม่ใช่เวอร์ชัน ${Version}: $answer" -ForegroundColor Yellow }
 else { Write-Host 'แฟลชแล้วแต่บอร์ดยังไม่ตอบ ให้คัดลอกข้อความในหน้าต่างนี้ส่งให้ Claude' -ForegroundColor Yellow }

@@ -1,0 +1,292 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { AlertTriangle, Copy, Download, Plus, Redo2, Trash2, Undo2, Upload } from 'lucide-react';
+import { MAX_LOOPS } from '../services/macroModel.js';
+import { resolveKey } from '../services/keyCatalog.js';
+import {
+  MAX_BLOCKS, MAX_CONDITIONS, MAX_MINUTES, anchorOf, conditionsFromPictures, countBlocks, createBlock, duplicateBlock, findBlock,
+  insertBlocks, moveBlock, normalizeCondition, removeBlock, updateBlock
+} from '../services/flowModel.js';
+import { flowControl } from '../services/flowControl.js';
+import { askConfirm, toast } from '../services/uiBus.js';
+import { FlowList } from './FlowBlock';
+import { KeyPicker } from './KeyPicker';
+import { NumberField } from './NumberField';
+import { Menu, Segmented } from './ui';
+import { WindowPicker } from './WindowPicker';
+
+const LOOP_OPTIONS = [['once', 'Once'], ['count', 'Number of times'], ['infinite', 'Until stopped']];
+const DEFAULT_WAIT_MS = 10000;
+const api = typeof window !== 'undefined' ? window.electronAPI?.flow : undefined;
+
+function FlowLog({ lines, isActive }) {
+  const boxRef = useRef(null);
+  useEffect(() => {
+    if (boxRef.current) boxRef.current.scrollTop = boxRef.current.scrollHeight;
+  }, [lines]);
+  if (lines.length === 0) return null;
+  return (
+    <section className="panel flow-log">
+      <div className="panel-head">
+        <h2>What it did</h2>
+        {!isActive && <button type="button" className="btn quiet" onClick={() => flowControl.clearLog()}>Clear</button>}
+      </div>
+      <div ref={boxRef} id="flow-log" className="log-lines">
+        {lines.map((l) => <div key={l.id} className={`flow-line ${l.type}`}><span className="time">{l.time}</span><span>{l.text}</span></div>)}
+      </div>
+    </section>
+  );
+}
+
+export function FlowView({ store, profiles, connection, state, lines, problems, onExport, onImport }) {
+  const { flow, flows, edit } = store;
+  const [openPalette, setOpenPalette] = useState(null);
+  const [dragId, setDragId] = useState(null);
+  const [dropAt, setDropAt] = useState(null);
+  const [keyBlock, setKeyBlock] = useState(null);
+  const [isPicking, setIsPicking] = useState(false);
+  const [windowError, setWindowError] = useState('');
+  const importRef = useRef(null);
+  const isLocked = state.isActive;
+
+  // Says right away when flows are not possible in this program
+  useEffect(() => {
+    let isCurrent = true;
+    setWindowError('');
+    if (flow.process && api) {
+      api.front({ process: flow.process }).then((a) => { if (isCurrent && !a.ok && a.code === 'BLOCKED') setWindowError(a.error); });
+    }
+    return () => { isCurrent = false; };
+  }, [flow.process]);
+
+  // --- Picking on the screen ---
+  const pick = async (command, query) => {
+    if (!flow.process) {
+      toast('warning', 'Choose the window this flow is for first.');
+      return null;
+    }
+    if (isPicking) return null;
+    setIsPicking(true);
+    const answer = await api[command]({ process: flow.process, ...query });
+    setIsPicking(false);
+    if (!answer.ok) toast('error', answer.error);
+    return answer.ok ? answer.result : null;
+  };
+  const capture = async (max, anchor) => (await pick('capture', { max, anchor })) || { pictures: [], anchorAt: null };
+
+  const editConditions = (blockId, change, group) => edit((f) => {
+    const { block } = findBlock(f, blockId);
+    return updateBlock(f, blockId, { conditions: change(block.conditions) });
+  }, group);
+
+  const add = async (type, at) => {
+    if (countBlocks(flow) >= MAX_BLOCKS) {
+      toast('error', `A flow can have ${MAX_BLOCKS} blocks at most.`);
+      return;
+    }
+    let block;
+    if (['if', 'wait-for', 'wait-gone'].includes(type)) {
+      const isGone = type === 'wait-gone';
+      const { pictures } = await capture(isGone ? 1 : 2);
+      if (pictures.length === 0) return;
+      const conditions = conditionsFromPictures(pictures).map((c) => ({ ...c, not: isGone }));
+      block = createBlock('IF', { conditions, waitMs: type === 'if' ? 0 : DEFAULT_WAIT_MS });
+    } else {
+      block = createBlock(type, type === 'MACRO' ? { macroId: profiles.find((p) => p.steps.length)?.id || '' } : {});
+    }
+    setOpenPalette(null);
+    edit((f) => insertBlocks(f, [block], at));
+  };
+
+  const problemsShown = problems.filter((p) => p.blockId === null);
+  const sameSpot = (a, b) => a && a.parentId === b.parentId && a.branch === b.branch && a.index === b.index;
+
+  const ctx = {
+    flow,
+    profiles,
+    problems,
+    openPalette,
+    setOpenPalette,
+    currentId: state.isActive && state.flowId === flow.id ? state.blockId : null,
+    dragId,
+    add,
+    edit: (id, fields, group) => edit((f) => updateBlock(f, id, fields), group),
+    remove: (id) => edit((f) => removeBlock(f, id)),
+    duplicate: (id) => edit((f) => duplicateBlock(f, id)),
+    pickKey: (block) => setKeyBlock(block),
+    pickPoint: async (apply) => {
+      const point = await pick('pickPoint');
+      if (point) apply(point);
+    },
+
+    // --- Pictures ---
+    editCondition: (blockId, id, fields, group) => editConditions(blockId, (list) => list.map((c) => (c.id === id ? { ...c, ...fields } : c)), group),
+    removeCondition: (blockId, id) => editConditions(blockId, (list) => list.filter((c) => c.id !== id)),
+    addPictures: async (block) => {
+      const anchor = anchorOf(block);
+      const { pictures, anchorAt } = await capture(block.conditions.length ? 1 : 2, anchor && { looks: anchor.looks, min: anchor.min, color: anchor.color });
+      if (pictures.length === 0) return;
+      // Tied to the first picture when that one was visible in the same capture
+      const added = block.conditions.length && !anchorAt
+        ? pictures.map((p) => normalizeCondition({ looks: [p] }))
+        : conditionsFromPictures(pictures, anchorAt && { id: anchor.id, ...anchorAt });
+      editConditions(block.id, (list) => [...list, ...added].slice(0, MAX_CONDITIONS));
+    },
+    addLook: async (block, condition) => {
+      const { pictures: [picture] } = await capture(1);
+      if (picture) editConditions(block.id, (list) => list.map((c) => (c.id === condition.id ? normalizeCondition({ ...c, looks: [...c.looks, picture] }) : c)));
+    },
+    pickArea: async (block) => {
+      const area = await pick('pickArea');
+      if (area) edit((f) => updateBlock(f, block.id, { area }));
+    },
+    test: async (block) => {
+      const result = await pick('test', ctx.queryOf(block));
+      if (!result?.chosen.length) return;
+      editConditions(block.id, (list) => list.map((c, i) => {
+        const looks = result.chosen.filter((x) => x.index === i).map((x) => x.picture);
+        return looks.length ? normalizeCondition({ ...c, looks: [...looks, ...c.looks] }) : c;
+      }));
+      toast('success', 'Remembered. That look counts from now on too.');
+    },
+    queryOf: null,
+
+    // --- Moving blocks ---
+    isDropAt: (at) => dragId !== null && sameSpot(dropAt, at),
+    dragStart: (e, id) => {
+      e.dataTransfer.effectAllowed = 'move';
+      e.dataTransfer.setData('text/plain', id);
+      setDragId(id);
+    },
+    dragEnd: () => {
+      setDragId(null);
+      setDropAt(null);
+    },
+    dragOver: (e, at) => {
+      if (!dragId) return;
+      e.preventDefault();
+      if (!sameSpot(dropAt, at)) setDropAt(at);
+    },
+    drop: (e, at) => {
+      e.preventDefault();
+      if (dragId) edit((f) => moveBlock(f, dragId, at));
+      setDragId(null);
+      setDropAt(null);
+    },
+    moveByKey: (e, id, at) => {
+      const step = e.altKey && { ArrowUp: -1, ArrowDown: 2 }[e.key];
+      if (!step) return;
+      e.preventDefault();
+      if (at.index + step >= 0) edit((f) => moveBlock(f, id, { ...at, index: at.index + step }));
+    }
+  };
+  ctx.queryOf = (block) => ({
+    match: block.match,
+    area: block.area,
+    rules: store.toRules(block)
+  });
+
+  // --- Ctrl+Z and Ctrl+Y, by physical key so a Thai layout works too ---
+  const keysRef = useRef();
+  keysRef.current = (e) => {
+    if (isLocked || !(e.ctrlKey || e.metaKey) || e.altKey || ['INPUT', 'TEXTAREA'].includes(e.target?.tagName)) return;
+    const isRedo = e.code === 'KeyY' || (e.code === 'KeyZ' && e.shiftKey);
+    if (!isRedo && e.code !== 'KeyZ') return;
+    e.preventDefault();
+    if (isRedo) store.redo();
+    else store.undo();
+  };
+  useEffect(() => {
+    const onKeyDown = (e) => keysRef.current(e);
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
+  const remove = async () => {
+    if (await askConfirm({ title: 'Delete flow', message: `Delete "${flow.name}"? This cannot be undone.`, confirmLabel: 'Delete', danger: true })) store.remove(flow.id);
+  };
+  const importFile = async () => {
+    const input = importRef.current;
+    const file = input.files[0];
+    const text = file ? await file.text().catch(() => '') : '';
+    input.value = ''; // so choosing the same file again works
+    if (file) onImport(text);
+  };
+
+  const needsFirmware = connection.isReady && !connection.limits.live;
+  const notices = useMemo(() => [...(windowError ? [windowError] : []), ...problemsShown.map((p) => p.text)], [windowError, problems]);
+
+  if (!api) return <div className="page"><div className="notice"><AlertTriangle size={14} /> <span>Flows need the desktop app, because a web page cannot see other windows.</span></div></div>;
+
+  return (
+    <div className="page flow-page">
+      <div className="editor-head">
+        <select id="select-flow" value={flow.id} onChange={(e) => store.select(e.target.value)} disabled={isLocked} aria-label="Flow" title="Flow">
+          {flows.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}
+        </select>
+        <span className="badge">{isLocked ? 'Running' : 'Saves by itself'}</span>
+        <button id="btn-flow-undo" type="button" className="btn quiet icon" onClick={store.undo} disabled={isLocked || !store.canUndo} title="Undo (Ctrl+Z)" aria-label="Undo"><Undo2 size={15} /></button>
+        <button id="btn-flow-redo" type="button" className="btn quiet icon" onClick={store.redo} disabled={isLocked || !store.canRedo} title="Redo (Ctrl+Y)" aria-label="Redo"><Redo2 size={15} /></button>
+        <button id="btn-flow-new" type="button" className="btn icon" onClick={store.create} disabled={isLocked} aria-label="New flow" title="New flow"><Plus size={15} /></button>
+        <Menu id="btn-flow-menu" label="More actions">
+          <button type="button" onClick={store.duplicate} disabled={isLocked}><Copy size={14} /> Duplicate</button>
+          <button id="btn-flow-export" type="button" onClick={() => onExport(flow)}><Download size={14} /> Save to a file</button>
+          <button type="button" onClick={() => importRef.current.click()} disabled={isLocked}><Upload size={14} /> Add from a file</button>
+          <hr />
+          <button id="btn-flow-delete" type="button" className="danger" onClick={remove} disabled={isLocked}><Trash2 size={14} /> Delete</button>
+        </Menu>
+        <input ref={importRef} type="file" accept=".json,application/json" hidden onChange={importFile} />
+      </div>
+
+      {needsFirmware && (
+        <div id="flow-firmware" className="notice"><AlertTriangle size={14} /> <span>This board has firmware {connection.limits.fw || '2.0'}. It needs 2.2.0 to move the mouse. Until then you can build flows and try them without clicking.</span></div>
+      )}
+
+      <fieldset className="panel props" disabled={isLocked}>
+        <label className="field" style={{ flex: '1 1 130px' }}>
+          <span>Name</span>
+          <input id="input-flow-name" type="text" maxLength={60} value={flow.name} onChange={(e) => edit({ name: e.target.value }, 'name')} />
+        </label>
+        <div className="field" style={{ flex: '1.4 1 190px', minWidth: 0 }}>
+          <span>Works in this window only</span>
+          <span className="field-inline">
+            <WindowPicker id="select-flow-window" target={{ process: flow.process }} disabled={isLocked} onChoose={(process) => edit({ process })} label="Window the flow is for" />
+          </span>
+        </div>
+        <div className="field">
+          <span>Repeat</span>
+          <div className="field-inline">
+            <Segmented id="select-flow-loop" label="Repeat" value={flow.loopMode} options={LOOP_OPTIONS} onChange={(loopMode) => edit({ loopMode })} />
+            {flow.loopMode === 'count' && <NumberField min={1} max={MAX_LOOPS} value={flow.targetLoops} onCommit={(targetLoops) => edit({ targetLoops }, 'loops')} style={{ width: 62 }} aria-label="How many times" />}
+          </div>
+        </div>
+        <label className="field">
+          <span>Always stops after</span>
+          <span className="field-inline"><NumberField id="input-flow-minutes" min={1} max={MAX_MINUTES} value={flow.maxMinutes} onCommit={(maxMinutes) => edit({ maxMinutes }, 'minutes')} style={{ width: 58 }} /> min</span>
+        </label>
+      </fieldset>
+
+      {notices.length > 0 && flow.blocks.length > 0 && (
+        <div className="notices">{notices.map((text) => <div key={text} className="notice error"><AlertTriangle size={14} /> <span>{text}</span></div>)}</div>
+      )}
+
+      <section className="panel flow-list" inert={isLocked || isPicking}>
+        {flow.blocks.length === 0 && (
+          <div className="step-list-empty">
+            <strong>No blocks yet</strong>
+            {flow.process ? 'Start with "Wait for a picture" or "If a picture is there", then say what to do.' : 'Choose the window above first. Then add a picture to look for and what to do.'}
+          </div>
+        )}
+        <FlowList blocks={flow.blocks} parentId={null} branch="blocks" ctx={ctx} />
+      </section>
+
+      <FlowLog lines={lines} isActive={state.isActive} />
+
+      <KeyPicker
+        isOpen={keyBlock !== null}
+        onClose={() => setKeyBlock(null)}
+        currentKey={keyBlock ? resolveKey(keyBlock.key).id : null}
+        onSelectKey={(key) => ctx.edit(keyBlock.id, { key })}
+      />
+    </div>
+  );
+}

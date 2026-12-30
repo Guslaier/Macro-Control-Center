@@ -3,6 +3,7 @@
 const { SerialPort, ReadlineParser } = require('serialport');
 
 const BAUD_RATE = 115200;
+const ESPRESSIF_VID = '303a';
 const DRAIN_TIMEOUT_MS = 400;
 const CLOSE_TIMEOUT_MS = 1500;
 
@@ -43,7 +44,13 @@ class SerialLink {
       await this.closeCurrent();
 
       console.log(`[Serial] Connecting to ${portPath} @ ${BAUD_RATE} baud`);
-      const port = new SerialPort({ path: portPath, baudRate: BAUD_RATE, autoOpen: false });
+      // On ESP32 boards with a USB chip the DTR line also pulls down the line of the BOOT button.
+      // Windows switches DTR on when a port opens, and then the board cannot notice that button any
+      // more: the emergency stop would be dead. hupcl: false keeps DTR off. Boards with native USB
+      // are not wired like that, and some of them only send while DTR is on.
+      const info = (await listPorts()).find((p) => p.name === portPath);
+      const isNativeUsb = (info?.vendorId || '').toLowerCase() === ESPRESSIF_VID;
+      const port = new SerialPort({ path: portPath, baudRate: BAUD_RATE, autoOpen: false, hupcl: isNativeUsb });
       try {
         await new Promise((resolve, reject) => port.open((err) => (err ? reject(err) : resolve())));
       } catch (err) {
@@ -126,7 +133,7 @@ function describePort(p) {
   const info = [vid, p.productId, p.manufacturer, p.friendlyName, p.pnpId].join(' ').toLowerCase();
 
   const isBluetooth = /bluetooth|bthenum|bthmodem/.test(info);
-  const isEspressif = vid === '303a' || /espressif|esp32/.test(info);
+  const isEspressif = vid === ESPRESSIF_VID || /espressif|esp32/.test(info);
   const isCh340 = vid === '1a86' || /ch34[01]|qinheng/.test(info);
   const isCp210x = vid === '10c4' || /cp210|silicon labs/.test(info);
   const isFtdi = vid === '0403' || /ftdi/.test(info);

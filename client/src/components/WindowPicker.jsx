@@ -4,8 +4,11 @@ import { focusGuardService } from '../services/focusGuardService.js';
 
 const same = (a, b) => (a || '').toLowerCase() === (b || '').toLowerCase();
 
-/** Chooses the window the macro is for. `extra` is a process to offer even if it is not listed. */
-export function WindowPicker({ id, target, extra, disabled }) {
+/**
+ * Chooses a window: the one the macro is for, or whatever `onChoose` does with it.
+ * `extra` is a process to offer even if it is not listed.
+ */
+export function WindowPicker({ id, target, extra, disabled, onChoose, label = 'Window the macro is for' }) {
   const [windows, setWindows] = useState([]);
   const [isScanning, setIsScanning] = useState(false);
 
@@ -17,14 +20,15 @@ export function WindowPicker({ id, target, extra, disabled }) {
   useEffect(() => { scan(); }, []);
 
   const choose = (process) => {
-    if (!process) focusGuardService.clearTarget();
+    if (onChoose) onChoose(process);
+    else if (!process) focusGuardService.clearTarget();
     else focusGuardService.setTarget(process, windows.find((w) => same(w.process, process))?.title || '');
   };
   const isListed = (process) => windows.some((w) => same(w.process, process));
 
   return (
     <>
-      <select id={id} value={target.process || ''} onChange={(e) => choose(e.target.value)} disabled={disabled} aria-label="Window the macro is for">
+      <select id={id} value={target.process || ''} onChange={(e) => choose(e.target.value)} disabled={disabled} aria-label={label}>
         <option value="">Choose a window</option>
         {extra && !isListed(extra) && !same(extra, target.process) && <option value={extra}>{extra} (in front now)</option>}
         {target.process && !isListed(target.process) && <option value={target.process}>{target.process}</option>}

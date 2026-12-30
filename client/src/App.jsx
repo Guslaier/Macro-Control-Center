@@ -1,13 +1,19 @@
-import React, { useState, useEffect, useCallback, useRef } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { TitleBar } from './components/TitleBar';
 import { RunView } from './components/RunView';
 import { MacroEditor } from './components/MacroEditor';
+import { FlowView } from './components/FlowView';
+import { FlowRunBar } from './components/FlowRunBar';
 import { SettingsView } from './components/SettingsView';
 import { RunBar } from './components/RunBar';
 import { UiHost } from './components/UiHost';
+import { useFlows } from './hooks/useFlows.js';
 import { useRunSession } from './hooks/useRunSession.js';
 import { serialManager } from './services/serialManager.js';
-import { profileStorage } from './services/profileStorage.js';
+import { BACKUP_TYPE, downloadJson, profileStorage } from './services/profileStorage.js';
+import { flowControl } from './services/flowControl.js';
+import { flowStorage } from './services/flowStorage.js';
+import { analyzeFlow } from './services/flowModel.js';
 import { shortcutSettings, shortcutFromEvent } from './services/shortcutSettings.js';
 import { focusGuardService } from './services/focusGuardService.js';
 import { storage } from './services/storage.js';
@@ -34,7 +40,7 @@ function appendLog(logs, entry) {
 }
 
 export function App() {
-  const [currentTab, setCurrentTab] = useState('dashboard'); // 'dashboard' | 'editor' | 'settings'
+  const [currentTab, setCurrentTab] = useState('dashboard'); // 'dashboard' | 'editor' | 'flow' | 'settings'
   const [profiles, setProfiles] = useState(() => profileStorage.getProfiles());
   const [targetProfileId, setTargetProfileId] = useState(() => profileStorage.getActiveProfileId());
   const [editorProfileId, setEditorProfileId] = useState(targetProfileId);
@@ -45,13 +51,16 @@ export function App() {
   const [isGuardPaused, setIsGuardPaused] = useState(false);
   const [hasUnsavedEdits, setHasUnsavedEdits] = useState(false);
   const session = useRunSession(telemetry);
+  const flowStore = useFlows();
+  const [flowRun, setFlowRun] = useState({ state: flowControl.state, lines: flowControl.lines });
+  const flowProblems = useMemo(() => analyzeFlow(flowStore.flow, { profiles }), [flowStore.flow, profiles]);
 
   const targetProfile = profiles.find((p) => p.id === targetProfileId) || profiles[0];
   const editorProfile = profiles.find((p) => p.id === editorProfileId) || profiles[0];
 
   // Hotkeys and hardware events fire at any time, so they read the latest values from here
   const latest = useRef({});
-  latest.current = { telemetry, targetProfile, profiles };
+  latest.current = { telemetry, targetProfile, profiles, currentTab, flowStore };
   const editorDirtyRef = useRef(false);
   const startRef = useRef({ busy: false, cancelled: false });
 
@@ -95,12 +104,15 @@ export function App() {
     startRef.current.cancelled = true;
     focusGuardService.clearAutoPause();
     api?.hideOverlay();
+    const { isActive, isDry } = flowControl.state;
+    if (isActive) flowControl.stop();
+    if (isActive && isDry) return true;
     return serialManager.sendCommand('STOP');
   }, []);
 
   const handleStart = useCallback(async () => {
     const start = startRef.current;
-    if (start.busy) return;
+    if (start.busy || flowControl.state.isActive) return;
     if (!serialManager.isReady) {
       toast('error', serialManager.isConnected
         ? 'The board has not answered yet. Wait a moment and try again.'
@@ -125,24 +137,68 @@ export function App() {
     }
   }, []);
 
+  // --- Flows ---
+  const startFlow = useCallback(async (isDry = false) => {
+    document.activeElement?.blur?.(); // lets a number field that is still being typed in finish
+    await null;
+    const { flowStore: store, profiles: macros, telemetry: board } = latest.current;
+    const flow = store.latest();
+    if (flowControl.state.isActive) return;
+    if (startRef.current.busy || isActiveState(board.state)) {
+      toast('error', 'Stop the running macro first.');
+      return;
+    }
+    const [problem] = analyzeFlow(flow, { profiles: macros });
+    if (problem) {
+      toast('error', problem.text);
+      return;
+    }
+    store.flush();
+    const result = await flowControl.start(flow, { profiles: macros, isDry });
+    const type = !result.ok ? 'error' : result.text === 'Finished.' ? 'success' : 'info';
+    toast(type, `"${flow.name}": ${result.text}`);
+  }, []);
+
+  useEffect(() => flowControl.subscribe((state, lines) => setFlowRun({ state, lines })), []);
+  useEffect(() => {
+    if (flowRun.state.isActive) api?.showOverlay();
+    else api?.hideOverlay();
+  }, [flowRun.state.isActive]);
+  useEffect(() => {
+    const { isActive, name, mode, isDry, round } = flowRun.state;
+    const text = flowRun.lines.at(-1)?.text || '';
+    const process = flowStore.flow.process;
+    api?.publish({ type: 'flow', flow: isActive ? { name, mode, isDry, round, text, process } : null });
+  }, [flowRun]);
+
   const handlePause = useCallback(() => {
+    if (flowControl.state.isActive) {
+      flowControl.pause();
+      return;
+    }
     focusGuardService.clearAutoPause();
     serialManager.sendCommand('PAUSE');
   }, []);
 
   const handleResume = useCallback(() => {
+    if (flowControl.state.isActive) {
+      flowControl.resume();
+      return;
+    }
     focusGuardService.clearAutoPause();
     serialManager.sendCommand('RESUME');
   }, []);
 
   const handleToggleRun = useCallback(() => {
-    if (startRef.current.busy || isActiveState(latest.current.telemetry.state)) handleStop();
+    if (flowControl.state.isActive || startRef.current.busy || isActiveState(latest.current.telemetry.state)) handleStop();
+    else if (latest.current.currentTab === 'flow') startFlow();
     else handleStart();
-  }, [handleStart, handleStop]);
+  }, [handleStart, handleStop, startFlow]);
 
   const handleTogglePause = useCallback(() => {
     const { state } = latest.current.telemetry;
-    if (state === 'run') handlePause();
+    if (flowControl.state.isActive) (flowControl.state.mode === 'pause' ? handleResume : handlePause)();
+    else if (state === 'run') handlePause();
     else if (state === 'pause') handleResume();
   }, [handlePause, handleResume]);
 
@@ -358,16 +414,42 @@ export function App() {
     if (targetProfileId === id) switchTarget(remaining[0]);
   };
 
-  const handleImport = (text) => {
+  const handleImport = async (text) => {
     try {
       const imported = profileStorage.importFromJson(text);
       setProfiles(profileStorage.getProfiles());
-      if (!editorDirtyRef.current) setEditorProfileId(imported[0].id);
-      toast('success', imported.length === 1 ? `Imported "${imported[0].name}".` : `Imported ${imported.length} macros.`);
+      if (imported.length && !editorDirtyRef.current) setEditorProfileId(imported[0].id);
+      const macroIds = Object.fromEntries(imported.map((p) => [p.importedFrom, p.id]));
+      const flowCount = await flowStore.importFrom(JSON.parse(text.replace(/^\uFEFF/, '')), macroIds);
+      const parts = [];
+      if (imported.length === 1) parts.push(`"${imported[0].name}"`);
+      else if (imported.length) parts.push(`${imported.length} macros`);
+      if (flowCount) parts.push(flowCount === 1 ? 'a flow' : `${flowCount} flows`);
+      toast('success', `Imported ${parts.join(' and ')}.`);
     } catch (err) {
       toast('error', err.message);
     }
   };
+
+  const handleExportAll = async () => {
+    try {
+      const count = profileStorage.exportAll(await flowStorage.pack(flowStore.flows));
+      toast('success', `Backup of ${count} macros and ${flowStore.flows.length} flows created.`);
+    } catch (err) {
+      toast('error', err.message);
+    }
+  };
+  const handleExportFlow = async (flow) => {
+    try {
+      const used = new Set(flowStorage.macrosOf(flow));
+      const data = await flowStorage.pack([flow]);
+      downloadJson({ type: BACKUP_TYPE, version: 1, savedAt: new Date().toISOString(), profiles: profiles.filter((p) => used.has(p.id)), ...data }, flow.name);
+    } catch (err) {
+      toast('error', err.message);
+    }
+  };
+
+  const isFlowBarShown = flowRun.state.isActive || (currentTab === 'flow' && !isActiveState(telemetry.state));
 
   const handleConnectHardware = async (portName) => {
     const ok = await serialManager.connectHardware(portName);
@@ -420,6 +502,19 @@ export function App() {
           />
         </div>
 
+        {currentTab === 'flow' && (
+          <FlowView
+            store={flowStore}
+            profiles={profiles}
+            connection={connection}
+            state={flowRun.state}
+            lines={flowRun.lines}
+            problems={flowProblems}
+            onExport={handleExportFlow}
+            onImport={handleImport}
+          />
+        )}
+
         {currentTab === 'settings' && (
           <SettingsView
             connection={connection}
@@ -428,23 +523,37 @@ export function App() {
             onAutoStopChange={handleAutoStopChange}
             onConnectHardware={handleConnectHardware}
             onDisconnect={() => serialManager.disconnect()}
-            onExportAll={() => toast('success', `Backup of ${profileStorage.exportAll()} macros created.`)}
+            onExportAll={handleExportAll}
             onImport={handleImport}
           />
         )}
       </main>
 
-      <RunBar
-        profile={targetProfile}
-        telemetry={telemetry}
-        connection={connection}
-        session={session}
-        isGuardPaused={isGuardPaused}
-        onStart={handleStart}
-        onPause={handlePause}
-        onResume={handleResume}
-        onStop={handleStop}
-      />
+      {isFlowBarShown ? (
+        <FlowRunBar
+          flow={flowStore.flow}
+          state={flowRun.state}
+          problem={flowProblems[0]?.text}
+          connection={connection}
+          onStart={() => startFlow()}
+          onTry={() => startFlow(true)}
+          onPause={handlePause}
+          onResume={handleResume}
+          onStop={handleStop}
+        />
+      ) : (
+        <RunBar
+          profile={targetProfile}
+          telemetry={telemetry}
+          connection={connection}
+          session={session}
+          isGuardPaused={isGuardPaused}
+          onStart={handleStart}
+          onPause={handlePause}
+          onResume={handleResume}
+          onStop={handleStop}
+        />
+      )}
       <UiHost />
     </div>
   );

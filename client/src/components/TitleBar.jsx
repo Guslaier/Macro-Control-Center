@@ -4,6 +4,7 @@ import { Bluetooth, Copy, Minus, PictureInPicture2, Square, Usb, X } from 'lucid
 const TABS = [
   ['dashboard', 'Run'],
   ['editor', 'Edit'],
+  ['flow', 'Flow'],
   ['settings', 'Settings']
 ];
 

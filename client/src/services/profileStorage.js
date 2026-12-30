@@ -4,7 +4,7 @@ import { newId, normalizeProfile } from './macroModel.js';
 const STORAGE_KEY = 'macro_control_center_profiles_v2';
 const ACTIVE_PROFILE_KEY = 'macro_control_center_active_id_v2';
 const LEGACY_DEMO_IDS = ['prof_mmo_burst', 'prof_anti_detect_farm'];
-const BACKUP_TYPE = 'macro-control-center-backup';
+export const BACKUP_TYPE = 'macro-control-center-backup';
 
 const createDefaultProfile = () => normalizeProfile({ id: 'prof_custom_1', name: 'Profile 1', steps: [] });
 
@@ -16,7 +16,7 @@ const uniqueName = (name, profiles) => {
   return `${name} ${n}`;
 };
 
-function downloadJson(data, fileName) {
+export function downloadJson(data, fileName) {
   const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }));
   const a = document.createElement('a');
   a.href = url;
@@ -101,14 +101,16 @@ export const profileStorage = {
     downloadJson(profile, profile.name);
   },
 
-  exportAll() {
+  /** `extra` is what else belongs in the backup: flows and their pictures */
+  exportAll(extra = {}) {
     const profiles = this.getProfiles();
-    downloadJson({ type: BACKUP_TYPE, version: 1, savedAt: new Date().toISOString(), profiles },
+    downloadJson({ type: BACKUP_TYPE, version: 1, savedAt: new Date().toISOString(), profiles, ...extra },
       `macro-backup-${new Date().toISOString().slice(0, 10)}`);
     return profiles.length;
   },
 
   // Accepts one exported macro or a full backup. Always adds, never replaces what is there.
+  // Each returned macro also says which id it had in the file (importedFrom).
   importFromJson(jsonString) {
     let parsed;
     try {
@@ -119,7 +121,10 @@ export const profileStorage = {
     const incoming = parsed?.type === BACKUP_TYPE ? parsed.profiles : [parsed];
     const valid = (Array.isArray(incoming) ? incoming : [])
       .filter((p) => p && typeof p === 'object' && typeof p.name === 'string' && Array.isArray(p.steps));
-    if (valid.length === 0) throw new Error('No macros found in this file.');
+    if (valid.length === 0) {
+      if (Array.isArray(parsed?.flows) && parsed.flows.length > 0) return []; // a file with only flows
+      throw new Error('No macros found in this file.');
+    }
 
     const profiles = this.getProfiles();
     const imported = [];
@@ -129,6 +134,6 @@ export const profileStorage = {
       imported.push(clean);
     }
     this.saveProfiles([...profiles, ...imported]);
-    return imported;
+    return imported.map((p, i) => ({ ...p, importedFrom: valid[i].id }));
   }
 };

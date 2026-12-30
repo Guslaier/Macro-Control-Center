@@ -229,12 +229,12 @@ export function SettingsView({ connection, telemetry, autoStopMinutes, onAutoSto
         </>
       )}
 
-      <h2 className="group-title">Your macros</h2>
+      <h2 className="group-title">Your macros and flows</h2>
       <section className="panel">
-        <Row title="Back up" help="Saves every macro to one file.">
+        <Row title="Back up" help="Saves every macro and flow to one file. It contains the pictures of your flows.">
           <button id="btn-backup-all" type="button" className="btn" onClick={onExportAll}>Save backup</button>
         </Row>
-        <Row title="Restore" help="Adds the macros from a file. The ones you have stay as they are.">
+        <Row title="Restore" help="Adds the macros and flows from a file. The ones you have stay as they are.">
           <FileButton id="btn-restore" className="btn" onText={onImport}>Choose file</FileButton>
         </Row>
       </section>

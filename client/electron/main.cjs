@@ -5,6 +5,8 @@ const readline = require('readline');
 const { spawn, execFile } = require('child_process');
 const { createStore } = require('./store.cjs');
 const { SerialLink, listPorts } = require('./serial.cjs');
+const { stopVariants } = require('./stopKeys.cjs');
+const { createFinder } = require('./finder.cjs');
 
 const APP_NAME = 'Macro Control Center';
 const DEV_URL = 'http://127.0.0.1:5189';
@@ -52,11 +54,30 @@ function broadcastToWindows(channel, data) {
 
 // --- Serial link ---
 let lastSerialStatus = { connected: false };
+let hasBluetooth = false;
+
+// Without power or Bluetooth the board cannot release what it was holding, so do it here
+function letGoIfActive() {
+  if (isBoardActive) finder?.letGo();
+}
 
 const serial = new SerialLink({
-  onData: (line) => broadcastToWindows('serial:data', line),
+  onData: (line) => {
+    if (line.startsWith('STAT:')) {
+      const hadBluetooth = hasBluetooth;
+      hasBluetooth = /"ble":(1|true)/.test(line);
+      if (hadBluetooth && !hasBluetooth) letGoIfActive();
+      setBoardActive(/"st":"(run|pause|live)"/.test(line));
+    }
+    broadcastToWindows('serial:data', line);
+  },
   onStatus: (status) => {
     lastSerialStatus = status;
+    if (!status.connected) {
+      if (!status.manual) letGoIfActive();
+      hasBluetooth = false;
+      setBoardActive(false);
+    }
     broadcastToWindows('serial:status', status);
   }
 });
@@ -69,6 +90,14 @@ let currentFocus = { process: '', title: '', isSelf: false };
 // "electron" while developing, the app's own exe name once packaged
 const OWN_PROCESS_NAME = path.basename(process.execPath, path.extname(process.execPath)).toLowerCase();
 const isOwnProcess = (name) => (name || '').toLowerCase() === OWN_PROCESS_NAME;
+
+// --- Flows: finding pictures on the screen ---
+let finder = null;
+
+// The HUD must not end up in the picture of the window it floats over
+function hideOverlayFromCapture(isHidden) {
+  if (isAlive(overlayWindow)) overlayWindow.setContentProtection(isHidden);
+}
 
 function startFocusMonitor() {
   if (!fs.existsSync(FOCUS_MONITOR_EXE)) {
@@ -394,11 +423,37 @@ function handleShortcut(action) {
   sendTo(mainWindow, 'shortcut:triggered', { action, timestamp: now });
 }
 
+// The stop key has to work while the board holds Ctrl, Alt, Shift or Win, see stopKeys.cjs. Only while
+// the board is active, because other programs use combinations like Alt+F8 themselves.
+let isBoardActive = false;
+let extraStopKeys = [];
+
+function setBoardActive(isActive) {
+  if (isActive === isBoardActive) return;
+  isBoardActive = isActive;
+  applyExtraStopKeys();
+}
+
+function applyExtraStopKeys() {
+  for (const accelerator of extraStopKeys) globalShortcut.unregister(accelerator);
+  extraStopKeys = [];
+  if (!isBoardActive || !shortcutsRegistered) return;
+  const { emergencyStop, toggleRun, togglePause } = configuredShortcuts;
+  for (const accelerator of stopVariants(normalizeAccelerator(emergencyStop), [toggleRun, togglePause].map(normalizeAccelerator))) {
+    try {
+      if (globalShortcut.register(accelerator, () => handleShortcut('EMERGENCY_STOP'))) extraStopKeys.push(accelerator);
+    } catch (err) {
+      console.error(`[Shortcut] ${accelerator}:`, err.message);
+    }
+  }
+}
+
 function applyShortcuts(force = false) {
   const shouldRegister = !(shortcutsSuspended && isAlive(mainWindow) && mainWindow.isFocused());
   if (force !== true && shouldRegister === shortcutsRegistered) return;
 
   globalShortcut.unregisterAll();
+  extraStopKeys = [];
   shortcutsRegistered = shouldRegister;
   if (!shouldRegister) return;
 
@@ -417,6 +472,7 @@ function applyShortcuts(force = false) {
       console.warn(`[Shortcut] Could not register ${accelerator} for ${name}`);
     }
   }
+  applyExtraStopKeys();
 }
 
 // --- IPC ---
@@ -532,6 +588,16 @@ if (isFirstInstance) {
       return;
     }
     store = createStore(path.join(app.getPath('userData'), 'macro-data.json'));
+    finder = createFinder({
+      imagesDir: path.join(app.getPath('userData'), 'images'),
+      isOwnProcess,
+      hideOverlayFromCapture,
+      returnToApp: () => {
+        if (!isAlive(mainWindow)) return;
+        mainWindow.show();
+        mainWindow.focus();
+      }
+    });
     createWindow();
     createOverlayWindow();
     applyShortcuts(true);
@@ -548,6 +614,7 @@ app.on('will-quit', (event) => {
   event.preventDefault();
   globalShortcut.unregisterAll();
   stopFocusMonitor();
+  finder?.close();
   const giveUp = new Promise((resolve) => setTimeout(resolve, 2500));
   Promise.race([serial.disconnect(), giveUp]).finally(() => app.exit(0));
 });
