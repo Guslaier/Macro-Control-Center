@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { flowStorage } from '../services/flowStorage.js';
 import { picturesOf, toQuery } from '../services/flowModel.js';
+import { t } from '../services/language.js';
 
 const SAVE_DELAY_MS = 400;
 const HISTORY_LIMIT = 100;
@@ -93,7 +94,7 @@ export function useFlows() {
     canUndo: history.current.past.length > 0,
     canRedo: history.current.future.length > 0,
     create: () => add([flowStorage.create(flowsRef.current)]),
-    duplicate: () => add([flowStorage.create(flowsRef.current, { ...current(), name: `${current().name} (Copy)` })]),
+    duplicate: () => add([flowStorage.create(flowsRef.current, { ...current(), name: t('{0} (Copy)', current().name) })]),
     remove: (id) => {
       const rest = flowsRef.current.filter((f) => f.id !== id);
       const next = rest.length ? rest : [flowStorage.create([], { name: 'Flow 1' })];

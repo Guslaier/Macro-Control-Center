@@ -49,6 +49,8 @@
   const image = $('image');
   const PERCENT = (v) => `${Math.floor(v * 100)}%`;
   let view = null;
+  let words = {};         // Thai texts, empty in English. Works like t() in src/services/language.js.
+  const t = (text, ...values) => (words[text] ?? text).replace(/\{(\d)\}/g, (_, i) => values[i]);
   let kept = [];          // finished pictures, or the one area
   let drag = null;
   let isWorking = false;
@@ -78,11 +80,11 @@
 
   function showKept() {
     $('frames').replaceChildren();
-    kept.forEach((r, i) => addFrame(r, 'good clear', view.mode === 'capture' ? `Picture ${i + 1}` : 'Search here'));
+    kept.forEach((r, i) => addFrame(r, 'good clear', view.mode === 'capture' ? t('Picture {0}', i + 1) : t('Search here')));
     $('again').hidden = $('use').hidden = kept.length === 0;
-    if (kept.length === 0) say(HINTS[view.mode]);
-    else if (view.mode === 'capture' && kept.length < view.max) say('Safer: drag a second picture near it. Then it only acts when both are there.');
-    else say('Ready.');
+    if (kept.length === 0) say(t(HINTS[view.mode]));
+    else if (view.mode === 'capture' && kept.length < view.max) say(t('Safer: drag a second picture near it. Then it only acts when both are there.'));
+    else say(t('Ready.'));
   }
 
   const close = (answer) => picker.send('close', answer);
@@ -132,7 +134,7 @@
     const rect = dragRect(e);
     drag.el.remove();
     drag = null;
-    if (rect.w < 8 || rect.h < 8) return say('That is too small. Drag a larger frame.', 'error');
+    if (rect.w < 8 || rect.h < 8) return say(t('That is too small. Drag a larger frame.'), 'error');
     if (view.mode === 'area') {
       kept = [rect];
       return showKept();
@@ -140,20 +142,20 @@
     isWorking = true;
     const picture = await picker.send('crop', rect);
     isWorking = false;
-    if (!picture || picture.error) return say(picture?.error || 'That did not work. Try again.', 'error');
+    if (!picture || picture.error) return say(picture?.error || t('That did not work. Try again.'), 'error');
     kept = [...kept, picture];
     return showKept();
   };
 
   // --- Test: shows what is found, and lets the user point out a picture that changed its size ---
   async function runTest() {
-    say('Looking…');
+    say(t('Looking…'));
     const result = await picker.send('search');
-    if (!result || result.error) return say(result?.error || 'The test failed.', 'error');
-    $('cancel').textContent = 'Close';
+    if (!result || result.error) return say(result?.error || t('The test failed.'), 'error');
+    $('cancel').textContent = t('Close');
     const missing = [];
     result.items.forEach((item, i) => {
-      const name = `Picture ${i + 1}`;
+      const name = t('Picture {0}', i + 1);
       const best = item.matches[0];
       if (item.isKnownSize) addFrame(best, item.not ? 'bad' : 'good', `${name}: ${PERCENT(best.score)}`);
       else if (!item.not) missing.push([item, i, name]);
@@ -166,22 +168,28 @@
         el.setAttribute('role', 'button');
         el.onclick = async () => {
           const picture = await picker.send('crop', m);
-          if (!picture || picture.error) return say(picture?.error || 'That did not work.', 'error');
+          if (!picture || picture.error) return say(picture?.error || t('That did not work.'), 'error');
           chosen.push({ index, picture });
           close(chosen);
         };
         el.onkeydown = (e) => { if (e.key === 'Enter') el.click(); };
       });
     });
-    const names = `${missing.map(([, , name]) => name).join(' and ')} ${missing.length > 1 ? 'were' : 'was'} not found`;
-    if (result.met) say('Everything fits. The flow would continue with "Then".', 'good');
-    else if (!missing.length) say('The pictures were checked, but the conditions are not met.', 'error');
-    else if ($('frames').querySelector('.choice')) say(`${names}. If a dashed frame shows the right place, click it to remember that look too.`, 'error');
-    else say(`${names} in this window.`, 'error');
+    const names = t(missing.length > 1 ? '{0} were not found' : '{0} was not found', missing.map(([, , name]) => name).join(t(' and ')));
+    if (result.met) say(t('Everything fits. The flow would continue with "Then".'), 'good');
+    else if (!missing.length) say(t('The pictures were checked, but the conditions are not met.'), 'error');
+    else if ($('frames').querySelector('.choice')) say(t('{0}. If a dashed frame shows the right place, click it to remember that look too.', names), 'error');
+    else say(t('{0} in this window.', names), 'error');
   }
 
   picker.send('ready').then(async (data) => {
     view = data;
+    words = view.words || {};
+    document.documentElement.lang = view.words && Object.keys(words).length ? 'th' : 'en';
+    for (const button of document.querySelectorAll('#bar button')) {
+      if (button.title) button.title = button.ariaLabel = t(button.title);
+      else button.textContent = t(button.textContent);
+    }
     document.body.className = view.mode === 'point' ? 'point' : view.mode === 'test' ? 'test' : 'drag';
     image.src = view.image;
     await image.decode().catch(() => {});

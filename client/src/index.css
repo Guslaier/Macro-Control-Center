@@ -90,7 +90,7 @@ svg { flex-shrink: 0; }
 }
 .titlebar button { -webkit-app-region: no-drag; }
 .titlebar-icon { width: 18px; height: 18px; border-radius: 4px; margin-right: 10px; }
-.tabs { display: flex; align-self: stretch; }
+.tabs { display: flex; flex-shrink: 0; align-self: stretch; }
 .tab {
   position: relative;
   padding: 0 12px;
@@ -116,7 +116,8 @@ svg { flex-shrink: 0; }
   border-radius: 50%;
   background: var(--pause);
 }
-.titlebar-end { display: flex; align-items: center; align-self: stretch; margin-left: auto; }
+.titlebar-end { display: flex; align-items: center; align-self: stretch; min-width: 0; margin-left: auto; }
+.titlebar-end > * { flex-shrink: 0; }
 .link-status {
   display: flex;
   align-items: center;
@@ -133,7 +134,11 @@ svg { flex-shrink: 0; }
 .link-status.wait svg { color: var(--pause); }
 .link-status .state-dot { background: var(--pause); }
 .link-status.ok .state-dot { background: var(--run); }
-#link-target { min-width: 0; max-width: 150px; }
+.titlebar-end > #link-target { flex-shrink: 1; min-width: 44px; max-width: 150px; }
+.tab, .link-status { white-space: nowrap; }
+.btn.language { gap: 2px; height: 26px; padding: 0 7px; font-size: 11px; color: var(--text-3, var(--text-2)); }
+.btn.language span { opacity: 0.6; }
+.btn.language .on { opacity: 1; color: var(--text); }
 .window-button {
   display: grid;
   place-items: center;
@@ -144,6 +149,14 @@ svg { flex-shrink: 0; }
 .window-button:hover { background: var(--hover); color: var(--text); }
 .window-button.close:hover { background: #c93a34; color: #fff; }
 .window-button:focus-visible { outline-offset: -3px; }
+
+@media (max-width: 600px) {
+  .tab { padding: 0 8px; }
+  .tab[aria-current]::after { inset: auto 8px -1px; }
+  .link-status { padding: 0 5px; }
+  .btn.language { padding: 0 4px; }
+  .window-button { width: 36px; }
+}
 
 /* ---------- Building blocks ---------- */
 .panel { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-lg); }

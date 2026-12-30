@@ -6,6 +6,7 @@ import { focusGuardService } from '../services/focusGuardService.js';
 import { isHiddenMode, modeInfo } from '../services/inputMode.js';
 import { Switch } from './ui';
 import { WindowPicker } from './WindowPicker';
+import { t, useLanguage } from '../services/language.js';
 
 const getTargetProfile = () => {
   const id = profileStorage.getActiveProfileId();
@@ -22,6 +23,7 @@ export function OverlayHUD() {
   const [focusWindow, setFocusWindow] = useState({ process: '', title: '', isSelf: false });
   const [flow, setFlow] = useState(null); // the running flow, as told by the main window
   const [mode, setMode] = useState(serialManager.mode);
+  useLanguage();
 
   useEffect(() => {
     const api = window.electronAPI;
@@ -47,7 +49,7 @@ export function OverlayHUD() {
   const stepCount = profile?.steps.length || 0;
   const step = isActive ? telemetry.step : 0;
   const mood = isRunning ? 'running' : isPaused ? 'paused' : 'ready';
-  const text = guard.isAutoPaused && !isHiddenMode(mode) ? 'Paused, window left' : isRunning ? 'Running' : isPaused ? 'Paused' : 'Stopped';
+  const text = guard.isAutoPaused && !isHiddenMode(mode) ? t('Paused, window left') : isRunning ? t('Running') : isPaused ? t('Paused') : t('Stopped');
 
   const stop = () => {
     sendToMainWindow('STOP');
@@ -60,18 +62,18 @@ export function OverlayHUD() {
       <div className={`hud ${flow.mode === 'run' ? 'running' : 'paused'}`}>
         <div className="hud-top">
           <i className="state-dot" />
-          <span id="hud-state" className="hud-state">{isFlowPaused ? 'Paused' : flow.mode === 'away' ? 'Waiting' : flow.isDry ? 'Trying' : 'Running'}</span>
+          <span id="hud-state" className="hud-state">{isFlowPaused ? t('Paused') : flow.mode === 'away' ? t('Waiting') : flow.isDry ? t('Trying') : t('Running')}</span>
           <span className="hud-name ellipsis">{flow.name}</span>
-          <button type="button" className="btn quiet icon" onClick={() => window.electronAPI?.hideOverlay()} aria-label="Hide this panel" title="Hide this panel"><X size={14} /></button>
+          <button type="button" className="btn quiet icon" onClick={() => window.electronAPI?.hideOverlay()} aria-label={t('Hide this panel')} title={t('Hide this panel')}><X size={14} /></button>
         </div>
         <div className="hud-mid">
-          <span className="hud-count">Round <b>{flow.round}</b></span>
+          <span className="hud-count">{t('Round')} <b>{flow.round}</b></span>
           <button id="hud-pause" type="button" className={`btn ${isFlowPaused ? 'run' : 'pause'}`} onClick={() => sendToMainWindow(isFlowPaused ? 'RESUME' : 'PAUSE')}>
-            {isFlowPaused ? <Play size={12} fill="currentColor" /> : <Pause size={12} fill="currentColor" />} {isFlowPaused ? 'Resume' : 'Pause'}
+            {isFlowPaused ? <Play size={12} fill="currentColor" /> : <Pause size={12} fill="currentColor" />} {isFlowPaused ? t('Resume') : t('Pause')}
           </button>
-          <button id="hud-stop" type="button" className="btn stop" onClick={stop} title="Stop the flow and hide this panel"><Square size={11} fill="currentColor" /> Stop</button>
+          <button id="hud-stop" type="button" className="btn stop" onClick={stop} title={t('Stop the flow and hide this panel')}><Square size={11} fill="currentColor" /> {t('Stop')}</button>
         </div>
-        <div className="hud-guard"><span id="hud-flow-text" className="ellipsis small muted">{flow.mode === 'away' ? `Open ${mode === 'mumu' ? 'MuMu' : flow.process} to go on` : flow.text}</span></div>
+        <div className="hud-guard"><span id="hud-flow-text" className="ellipsis small muted">{flow.mode === 'away' ? t('Open {0} to go on', mode === 'mumu' ? 'MuMu' : flow.process) : flow.text}</span></div>
       </div>
     );
   }
@@ -83,23 +85,23 @@ export function OverlayHUD() {
         <i className="state-dot" />
         <span id="hud-state" className="hud-state">{text}</span>
         <span className="hud-name ellipsis">{profile?.name}</span>
-        <button type="button" className="btn quiet icon" onClick={() => sendToMainWindow('UNSTICK')} aria-label="Release all keys" title="Release all keys"><RotateCcw size={13} /></button>
-        <button type="button" className="btn quiet icon" onClick={() => window.electronAPI?.hideOverlay()} aria-label="Hide this panel" title="Hide this panel"><X size={14} /></button>
+        <button type="button" className="btn quiet icon" onClick={() => sendToMainWindow('UNSTICK')} aria-label={t('Release all keys')} title={t('Release all keys')}><RotateCcw size={13} /></button>
+        <button type="button" className="btn quiet icon" onClick={() => window.electronAPI?.hideOverlay()} aria-label={t('Hide this panel')} title={t('Hide this panel')}><X size={14} /></button>
       </div>
       <div className="hud-mid">
-        <span className="hud-count">Loop <b>{telemetry.loop + (isActive ? 1 : 0)}</b>, step <b>{step}</b>/{stepCount}</span>
+        <span className="hud-count">{t('Loop')} <b>{telemetry.loop + (isActive ? 1 : 0)}</b>{t(', step')} <b>{step}</b>/{stepCount}</span>
         <button id="hud-pause" type="button" className={`btn ${isPaused ? 'run' : 'pause'}`} onClick={() => sendToMainWindow(isPaused ? 'RESUME' : 'PAUSE')} disabled={!isActive}>
-          {isPaused ? <Play size={12} fill="currentColor" /> : <Pause size={12} fill="currentColor" />} {isPaused ? 'Resume' : 'Pause'}
+          {isPaused ? <Play size={12} fill="currentColor" /> : <Pause size={12} fill="currentColor" />} {isPaused ? t('Resume') : t('Pause')}
         </button>
-        <button id="hud-stop" type="button" className="btn stop" onClick={stop} title="Stop the macro and hide this panel"><Square size={11} fill="currentColor" /> Stop</button>
+        <button id="hud-stop" type="button" className="btn stop" onClick={stop} title={t('Stop the macro and hide this panel')}><Square size={11} fill="currentColor" /> {t('Stop')}</button>
       </div>
       <div className="hud-guard">
-        {isHiddenMode(mode) ? <span id="hud-mode" className="ellipsis small muted">{modeInfo(mode).name}, your own mouse stays free</span> : (
+        {isHiddenMode(mode) ? <span id="hud-mode" className="ellipsis small muted">{t(modeInfo(mode).name)}{t(', your own mouse stays free')}</span> : (
           <>
-            <Switch id="hud-guard" checked={guard.enabled} onChange={(on) => focusGuardService.setEnabled(on)} label="Pause when I leave the window" />
+            <Switch id="hud-guard" checked={guard.enabled} onChange={(on) => focusGuardService.setEnabled(on)} label={t('Pause when I leave the window')} />
             {guard.enabled
               ? <WindowPicker id="hud-window" target={guard.target} extra={focusWindow.isSelf ? '' : focusWindow.process} />
-              : <label htmlFor="hud-guard">Pause when I leave the window</label>}
+              : <label htmlFor="hud-guard">{t('Pause when I leave the window')}</label>}
           </>
         )}
       </div>

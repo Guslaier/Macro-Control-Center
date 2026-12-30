@@ -4,43 +4,45 @@ import { estimateLoopMs, formatClock, formatDuration } from '../services/macroMo
 import { isHiddenMode } from '../services/inputMode.js';
 import { toast } from '../services/uiBus.js';
 import { MacroSequence } from './MacroSequence';
+import { t } from '../services/language.js';
 
-const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+const countSteps = (n) => (n === 1 ? t('1 step') : t('{0} steps', n));
 
 export function describeRepeat(profile) {
-  if (profile.loopMode === 'once') return 'runs once';
-  return profile.loopMode === 'count' ? `repeats ${plural(profile.targetLoops, 'time')}` : 'repeats until stopped';
+  if (profile.loopMode === 'once') return t('runs once');
+  if (profile.loopMode !== 'count') return t('repeats until stopped');
+  return profile.targetLoops === 1 ? t('repeats 1 time') : t('repeats {0} times', profile.targetLoops);
 }
 
 /** Without a board: says when there is no window or player to work in */
 function TargetNotice({ connection, onOpenSettings }) {
   const { mode, windowTarget } = connection;
-  const [title, text] = mode === 'mumu' ? ['MuMu is not open', 'Start the MuMu player. It may be covered or minimized afterwards.']
-    : !windowTarget ? ['No window chosen', 'Choose the window your macros should work in.']
-      : [`${windowTarget} is not open`, 'Open it, and do not minimize it. Other windows may cover it.'];
+  const [title, text] = mode === 'mumu' ? [t('MuMu is not open'), t('Start the MuMu player. It may be covered or minimized afterwards.')]
+    : !windowTarget ? [t('No window chosen'), t('Choose the window your macros should work in.')]
+      : [t('{0} is not open', windowTarget), t('Open it, and do not minimize it. Other windows may cover it.')];
   return (
     <div className="notice" id="banner-target">
       <AlertTriangle size={17} />
       <div><strong>{title}</strong>{text}</div>
-      <button type="button" className="btn" onClick={onOpenSettings}>Settings</button>
+      <button type="button" className="btn" onClick={onOpenSettings}>{t('Settings')}</button>
     </div>
   );
 }
 
 function OfflineNotice({ connection, onConnect, onUsePc }) {
   const text = connection.isConnected
-    ? `${connection.port} is open. Waiting for the board to answer.`
+    ? t('{0} is open. Waiting for the board to answer.', connection.port)
     : connection.isReconnecting
-      ? `Looking for ${connection.port || 'the board'}. It connects by itself when you plug it in.`
-      : 'Plug in the USB cable, or choose the port in Settings.';
+      ? t('Looking for {0}. It connects by itself when you plug it in.', connection.port || t('the board'))
+      : t('Plug in the USB cable, or choose the port in Settings.');
   return (
     <div className="notice" id="banner-offline">
       <Usb size={17} />
-      <div><strong>{connection.isConnected ? 'The board is starting' : 'The board is not connected'}</strong>{text}</div>
+      <div><strong>{connection.isConnected ? t('The board is starting') : t('The board is not connected')}</strong>{text}</div>
       {!connection.isConnected && (
         <>
-          {window.electronAPI && <button id="btn-use-pc" type="button" className="btn quiet" onClick={onUsePc} title="Windows presses the keys and moves your mouse. You can change it back in Settings.">Use this PC instead</button>}
-          <button id="btn-dash-connect-hardware" type="button" className="btn" onClick={() => onConnect()}>Connect</button>
+          {window.electronAPI && <button id="btn-use-pc" type="button" className="btn quiet" onClick={onUsePc} title={t('Windows presses the keys and moves your mouse. You can change it back in Settings.')}>{t('Use this PC instead')}</button>}
+          <button id="btn-dash-connect-hardware" type="button" className="btn" onClick={() => onConnect()}>{t('Connect')}</button>
         </>
       )}
     </div>
@@ -67,9 +69,9 @@ function BoardLog({ logs, onClear, title }) {
   const copy = async () => {
     try {
       await navigator.clipboard.writeText(asText());
-      toast('success', 'Log copied.');
+      toast('success', t('Log copied.'));
     } catch (e) {
-      toast('error', 'The log could not be copied.');
+      toast('error', t('The log could not be copied.'));
     }
   };
   const save = () => {
@@ -88,12 +90,12 @@ function BoardLog({ logs, onClear, title }) {
         <span className="log-last ellipsis">{open ? '' : visible[visible.length - 1]?.text}</span>
       </summary>
       <div className="log-tools">
-        <label title="Also show the status line that arrives every second">
-          <input id="toggle-status-logs" type="checkbox" checked={showStatus} onChange={(e) => setShowStatus(e.target.checked)} /> Show status lines
+        <label title={t('Also show the status line that arrives every second')}>
+          <input id="toggle-status-logs" type="checkbox" checked={showStatus} onChange={(e) => setShowStatus(e.target.checked)} /> {t('Show status lines')}
         </label>
-        <button id="btn-save-logs" type="button" className="btn quiet" onClick={save} disabled={visible.length === 0}>Save as file</button>
-        <button id="btn-copy-logs" type="button" className="btn quiet" onClick={copy} disabled={visible.length === 0}>Copy</button>
-        <button id="btn-clear-logs" type="button" className="btn quiet" onClick={onClear} disabled={visible.length === 0}>Clear</button>
+        <button id="btn-save-logs" type="button" className="btn quiet" onClick={save} disabled={visible.length === 0}>{t('Save as file')}</button>
+        <button id="btn-copy-logs" type="button" className="btn quiet" onClick={copy} disabled={visible.length === 0}>{t('Copy')}</button>
+        <button id="btn-clear-logs" type="button" className="btn quiet" onClick={onClear} disabled={visible.length === 0}>{t('Clear')}</button>
       </div>
       <div
         className="log-lines"
@@ -104,7 +106,7 @@ function BoardLog({ logs, onClear, title }) {
           followRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 24;
         }}
       >
-        {visible.length === 0 ? <span className="muted">Nothing yet.</span> : visible.map((l) => (
+        {visible.length === 0 ? <span className="muted">{t('Nothing yet.')}</span> : visible.map((l) => (
           <div key={l.id} className="log-line"><span className="time">{l.time}</span><span className={l.type}>{l.type}</span><span>{l.text}</span></div>
         ))}
       </div>
@@ -136,50 +138,50 @@ export function RunView({
           <div style={{ flex: 1, minWidth: 0 }}>
             <h1>{profile.name}</h1>
             <p className="muted">
-              {plural(stepCount, 'step')}, {describeRepeat(profile)}{stepCount > 0 && `, about ${formatDuration(estimateLoopMs(profile))} each time`}
+              {countSteps(stepCount)}, {describeRepeat(profile)}{stepCount > 0 && t(', about {0} each time', formatDuration(estimateLoopMs(profile)))}
             </p>
           </div>
-          <button id="btn-edit-target" type="button" className="btn" onClick={() => onEditProfile(profile.id)}><Pencil size={13} /> Edit</button>
+          <button id="btn-edit-target" type="button" className="btn" onClick={() => onEditProfile(profile.id)}><Pencil size={13} /> {t('Edit')}</button>
         </div>
 
         {stepCount === 0 ? (
           <div className="now-empty">
-            <p>This macro has no steps. Open it and record the keys you want it to press.</p>
-            <button type="button" className="btn primary" onClick={() => onEditProfile(profile.id)}>Add steps</button>
+            <p>{t('This macro has no steps. Open it and record the keys you want it to press.')}</p>
+            <button type="button" className="btn primary" onClick={() => onEditProfile(profile.id)}>{t('Add steps')}</button>
           </div>
         ) : <MacroSequence steps={profile.steps} current={isActive ? telemetry.step : 0} />}
 
         <dl className="stats">
-          <Stat id="run-elapsed" label="Time">{formatClock(session.elapsedMs)}</Stat>
-          <Stat id="run-loops" label="Loops">{isActive ? telemetry.loop || 0 : session.loops}</Stat>
-          <Stat id="run-remaining" label={isActive ? 'Time left' : 'Will take'}>{hasEnd ? `~${formatDuration(remainingMs)}` : 'No end'}</Stat>
-          <Stat id="run-auto-stop" label="Auto-stop">{autoStopMinutes ? `${autoStopMinutes} min` : 'Off'}</Stat>
+          <Stat id="run-elapsed" label={t('Time')}>{formatClock(session.elapsedMs)}</Stat>
+          <Stat id="run-loops" label={t('Loops')}>{isActive ? telemetry.loop || 0 : session.loops}</Stat>
+          <Stat id="run-remaining" label={isActive ? t('Time left') : t('Will take')}>{hasEnd ? `~${formatDuration(remainingMs)}` : t('No end')}</Stat>
+          <Stat id="run-auto-stop" label={t('Auto-stop')}>{autoStopMinutes ? t('{0} min', autoStopMinutes) : t('Off')}</Stat>
         </dl>
       </section>
 
       <section className="panel">
         <div className="panel-head">
-          <h2>Macros</h2>
-          <button id="btn-new-macro" type="button" className="btn quiet" onClick={onCreateProfile}><Plus size={14} /> New macro</button>
+          <h2>{t('Macros')}</h2>
+          <button id="btn-new-macro" type="button" className="btn quiet" onClick={onCreateProfile}><Plus size={14} /> {t('New macro')}</button>
         </div>
-        <div className="macro-list" id="macro-list" role="radiogroup" aria-label="Macro that Start runs">
+        <div className="macro-list" id="macro-list" role="radiogroup" aria-label={t('Macro that Start runs')}>
           {profiles.map((p) => {
             const isSelected = p.id === profile.id;
             return (
               <div key={p.id} className={`macro-row ${isSelected ? 'selected' : ''}`}>
-                <button type="button" role="radio" aria-checked={isSelected} className="macro-pick" onClick={() => onSelectProfile(p.id)} title="Make this the macro that Start runs">
+                <button type="button" role="radio" aria-checked={isSelected} className="macro-pick" onClick={() => onSelectProfile(p.id)} title={t('Make this the macro that Start runs')}>
                   <i className="macro-dot" />
                   <span className="macro-name ellipsis">{p.name}</span>
-                  <span className="macro-meta num">{p.steps.length ? `${plural(p.steps.length, 'step')}, ${describeRepeat(p)}` : 'Empty'}</span>
+                  <span className="macro-meta num">{p.steps.length ? `${countSteps(p.steps.length)}, ${describeRepeat(p)}` : t('Empty')}</span>
                 </button>
-                <button type="button" className="btn quiet icon" onClick={() => onEditProfile(p.id)} aria-label={`Edit ${p.name}`} title="Edit"><Pencil size={13} /></button>
+                <button type="button" className="btn quiet icon" onClick={() => onEditProfile(p.id)} aria-label={t('Edit {0}', p.name)} title={t('Edit')}><Pencil size={13} /></button>
               </div>
             );
           })}
         </div>
       </section>
 
-      <BoardLog logs={logs} onClear={onClearLogs} title={connection.mode === 'board' ? 'Board log' : 'Log'} />
+      <BoardLog logs={logs} onClear={onClearLogs} title={connection.mode === 'board' ? t('Board log') : t('Log')} />
     </div>
   );
 }

@@ -3,6 +3,7 @@ import ReactDOM from 'react-dom/client';
 import App from './App';
 import { OverlayHUD } from './components/OverlayHUD';
 import './index.css';
+import { t } from './services/language.js';
 
 const isOverlay = typeof window !== 'undefined' && (
   window.location.search.includes('overlay=true') ||
@@ -30,9 +31,9 @@ class ErrorBoundary extends React.Component {
     if (this.state.hasError) {
       return (
         <div className="crash">
-          <h1>The app hit a problem</h1>
+          <h1>{t('The app hit a problem')}</h1>
           <pre>{this.state.error?.toString()}</pre>
-          <button type="button" className="btn primary" onClick={() => window.location.reload()}>Reload</button>
+          <button type="button" className="btn primary" onClick={() => window.location.reload()}>{t('Reload')}</button>
         </div>
       );
     }

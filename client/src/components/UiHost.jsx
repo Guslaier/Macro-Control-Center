@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { AlertTriangle, CheckCircle2, Info, X, XCircle } from 'lucide-react';
 import { onDialog, onToast } from '../services/uiBus.js';
+import { t } from '../services/language.js';
 
 const TOAST_STYLE = {
   success: { Icon: CheckCircle2, ms: 2600 },
@@ -72,7 +73,7 @@ export function UiHost() {
             <div key={id} className={`toast ${type}`}>
               <Icon size={16} />
               <span>{text}</span>
-              <button type="button" className="btn quiet icon" style={{ width: 24, height: 24 }} aria-label="Dismiss" onClick={() => dismiss(id)}><X size={13} /></button>
+              <button type="button" className="btn quiet icon" style={{ width: 24, height: 24 }} aria-label={t('Dismiss')} onClick={() => dismiss(id)}><X size={13} /></button>
             </div>
           );
         })}

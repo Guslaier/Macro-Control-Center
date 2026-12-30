@@ -7,6 +7,7 @@ const fs = require('fs');
 const path = require('path');
 const readline = require('readline');
 const { spawn } = require('child_process');
+const { getWords, t } = require('./language.cjs');
 
 const FINDER_EXE = path.join(__dirname, 'bin/ScreenFinder.exe');
 const REQUEST_TIMEOUT_MS = 20000;
@@ -33,7 +34,7 @@ const MESSAGES = {
   FAILED: 'The screen could not be read.'
 };
 
-const failure = (code, detail) => Object.assign(new Error(MESSAGES[code] || detail || MESSAGES.FAILED), { code });
+const failure = (code, detail) => Object.assign(new Error(t(MESSAGES[code] || detail || MESSAGES.FAILED)), { code });
 
 function createFinder({ imagesDir, isOwnProcess, hideOverlayFromCapture, returnToApp, getSource }) {
   let child = null;
@@ -165,7 +166,7 @@ function createFinder({ imagesDir, isOwnProcess, hideOverlayFromCapture, returnT
         let answer = null;
         win.on('closed', () => resolve(answer));
         picker.onMessage = async (type, data) => {
-          if (type === 'ready') return view(at);
+          if (type === 'ready') return { ...view(at), words: getWords() };
           if (type === 'shown') {
             win.setBounds(bounds); // again, now that the window is on the right screen
             win.show();
@@ -300,7 +301,7 @@ function createFinder({ imagesDir, isOwnProcess, hideOverlayFromCapture, returnT
         return { ok: true, result: await run(query ?? {}) };
       } catch (err) {
         if (!err.code || !MESSAGES[err.code]) console.error(`[Finder] ${name}:`, err);
-        return { ok: false, code: MESSAGES[err.code] ? err.code : 'FAILED', error: MESSAGES[err.code] ? err.message : MESSAGES.FAILED };
+        return { ok: false, code: MESSAGES[err.code] ? err.code : 'FAILED', error: MESSAGES[err.code] ? err.message : t(MESSAGES.FAILED) };
       }
     });
   }

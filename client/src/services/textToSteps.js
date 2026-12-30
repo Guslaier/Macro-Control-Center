@@ -1,4 +1,5 @@
 // Turns typed text into steps, as pressed on a US keyboard layout.
+import { t } from './language.js';
 const SHIFTED = {
   '!': '1', '@': '2', '#': '3', $: '4', '%': '5', '^': '6', '&': '7', '*': '8', '(': '9', ')': '0',
   _: '-', '+': '=', '{': '[', '}': ']', '|': '\\', ':': ';', '"': "'", '~': '`', '<': ',', '>': '.', '?': '/'
@@ -20,7 +21,7 @@ export function textToSteps(text, { holdMs = 40, gapMs = 40 } = {}) {
   let shiftHeld = false;
   const setShift = (on) => {
     if (on === shiftHeld) return;
-    steps.push({ action: on ? 'DOWN' : 'UP', key: 'L_SHIFT', duration: 50, jitter: 0, note: on ? 'Hold Shift' : 'Release Shift' });
+    steps.push({ action: on ? 'DOWN' : 'UP', key: 'L_SHIFT', duration: 50, jitter: 0, note: on ? t('Hold Shift') : t('Release Shift') });
     shiftHeld = on;
   };
 
@@ -32,7 +33,7 @@ export function textToSteps(text, { holdMs = 40, gapMs = 40 } = {}) {
     }
     if (steps.length && gapMs > 0) steps.push({ action: 'DELAY', key: '', duration: gapMs, jitter: 0, note: '' });
     setShift(hit.shift);
-    steps.push({ action: 'TAP', key: hit.key, duration: holdMs, jitter: 0, note: ch.trim() ? `Type ${ch}` : `Type ${hit.key}` });
+    steps.push({ action: 'TAP', key: hit.key, duration: holdMs, jitter: 0, note: ch.trim() ? t('Type {0}', ch) : t('Type {0}', hit.key) });
   }
   setShift(false);
   return { steps, unsupported: [...unsupported] };

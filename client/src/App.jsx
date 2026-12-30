@@ -21,6 +21,7 @@ import { storage } from './services/storage.js';
 import { askConfirm, toast } from './services/uiBus.js';
 import { stepUiScale } from './services/uiScale.js';
 import { analyzeProfile, formatDuration } from './services/macroModel.js';
+import { t, useLanguage } from './services/language.js';
 
 const AUTO_STOP_KEY = 'macro_control_auto_stop_minutes';
 const MAX_LOGS = 300;
@@ -51,10 +52,11 @@ export function App() {
   const [autoStopMinutes, setAutoStopMinutes] = useState(() => Number(storage.getItem(AUTO_STOP_KEY)) || 0);
   const [isGuardPaused, setIsGuardPaused] = useState(false);
   const [hasUnsavedEdits, setHasUnsavedEdits] = useState(false);
+  const language = useLanguage();
   const session = useRunSession(telemetry);
   const flowStore = useFlows();
   const [flowRun, setFlowRun] = useState({ state: flowControl.state, lines: flowControl.lines });
-  const flowProblems = useMemo(() => analyzeFlow(flowStore.flow, { profiles, mode: connection.mode }), [flowStore.flow, profiles, connection.mode]);
+  const flowProblems = useMemo(() => analyzeFlow(flowStore.flow, { profiles, mode: connection.mode }), [flowStore.flow, profiles, connection.mode, language]);
 
   const targetProfile = profiles.find((p) => p.id === targetProfileId) || profiles[0];
   const editorProfile = profiles.find((p) => p.id === editorProfileId) || profiles[0];
@@ -80,21 +82,21 @@ export function App() {
         if (!profile || profile.steps.length === 0) return;
         if (serialManager.isActive()) await serialManager.stopAndWait();
         const res = await serialManager.syncProfile(profile);
-        if (res.ok) serialManager.addLog('SYSTEM', `"${profile.name}" is loaded.`);
-        else toast('error', `"${profile.name}" was not loaded: ${res.error}`);
+        if (res.ok) serialManager.addLog('SYSTEM', t('"{0}" is loaded.', profile.name));
+        else toast('error', t('"{0}" was not loaded: {1}', profile.name, res.error));
       }),
-      storage.onError((message) => toast('error', `Could not save: ${message}`))
+      storage.onError((message) => toast('error', t('Could not save: {0}', t(message))))
     ];
 
     serialManager.autoConnect();
     shortcutSettings.applyToSystem().then((failed) => {
       if (failed.length > 0) {
         const keys = failed.map((name) => shortcutSettings.getShortcuts()[name]).join(', ');
-        toast('warning', `Another program is using ${keys}. Pick a different hotkey in Settings.`);
+        toast('warning', t('Another program is using {0}. Pick a different hotkey in Settings.', keys));
       }
     });
     if (storage.recovered) {
-      toast('warning', 'The saved data was damaged, so the last good backup was restored.');
+      toast('warning', t('The saved data was damaged, so the last good backup was restored.'));
     }
 
     return () => unsubs.forEach((unsub) => unsub());
@@ -116,8 +118,8 @@ export function App() {
     if (start.busy || flowControl.state.isActive) return;
     if (!serialManager.isReady) {
       toast('error', serialManager.isConnected || !serialManager.isBoard
-        ? `${serialManager.who} has not answered yet. Wait a moment and try again.`
-        : 'Connect the ESP32 first.');
+        ? t('{0} has not answered yet. Wait a moment and try again.', serialManager.who)
+        : t('Connect the ESP32 first.'));
       return;
     }
 
@@ -146,7 +148,7 @@ export function App() {
     const flow = store.latest();
     if (flowControl.state.isActive) return;
     if (startRef.current.busy || isActiveState(board.state)) {
-      toast('error', 'Stop the running macro first.');
+      toast('error', t('Stop the running macro first.'));
       return;
     }
     const [problem] = analyzeFlow(flow, { profiles: macros, mode: serialManager.mode });
@@ -156,7 +158,7 @@ export function App() {
     }
     store.flush();
     const result = await flowControl.start(flow, { profiles: macros, isDry });
-    const type = !result.ok ? 'error' : result.text === 'Finished.' ? 'success' : 'info';
+    const type = !result.ok ? 'error' : result.text === t('Finished.') ? 'success' : 'info';
     toast(type, `"${flow.name}": ${result.text}`);
   }, []);
 
@@ -216,7 +218,7 @@ export function App() {
       if (isActiveState(previous)) api?.hideOverlay();
       if (previous === 'run' && telemetry.state === 'idle' && telemetry.ble &&
           targetProfile.loopMode !== 'infinite' && telemetry.loop > 0) {
-        toast('success', `"${targetProfile.name}" finished: ${telemetry.loop} loop${telemetry.loop === 1 ? '' : 's'}.`);
+        toast('success', telemetry.loop === 1 ? t('"{0}" finished: 1 loop.', targetProfile.name) : t('"{0}" finished: {1} loops.', targetProfile.name, telemetry.loop));
       }
     }
   }, [telemetry.state]);
@@ -225,7 +227,7 @@ export function App() {
     if (!autoStopMinutes || !session.isActive || startRef.current.cancelled) return;
     if (session.elapsedMs >= autoStopMinutes * 60000) {
       handleStop();
-      toast('info', `Auto-stop: the macro ran for ${formatDuration(session.elapsedMs)}.`);
+      toast('info', t('Auto-stop: the macro ran for {0}.', formatDuration(session.elapsedMs)));
     }
   }, [session, autoStopMinutes, handleStop]);
 
@@ -247,10 +249,10 @@ export function App() {
       if (isHiddenMode(serialManager.mode)) return; // the window does not have to be in front
       const action = focusGuardService.evaluateFocusChange(focus, latest.current.telemetry.state);
       if (action === 'PAUSE') {
-        serialManager.addLog('SYSTEM', `[FOCUS GUARD] Switched to "${focus.process}". Macro paused.`);
+        serialManager.addLog('SYSTEM', t('[FOCUS GUARD] Switched to "{0}". Macro paused.', focus.process));
         serialManager.sendCommand('PAUSE');
       } else if (action === 'RESUME') {
-        serialManager.addLog('SYSTEM', `[FOCUS GUARD] Back in "${focus.process}". Macro resumed.`);
+        serialManager.addLog('SYSTEM', t('[FOCUS GUARD] Back in "{0}". Macro resumed.', focus.process));
         serialManager.sendCommand('RESUME');
       }
     });
@@ -264,7 +266,7 @@ export function App() {
   useEffect(() => {
     if (!api?.onShortcut) return undefined;
     const unsubShortcut = api.onShortcut(({ action }) => {
-      serialManager.addLog('SYSTEM', `Hotkey: ${action}`);
+      serialManager.addLog('SYSTEM', t('Hotkey: {0}', action));
       if (action === 'TOGGLE_RUN') handleToggleRun();
       else if (action === 'TOGGLE_PAUSE') handleTogglePause();
       else if (action === 'EMERGENCY_STOP') handleStop();
@@ -319,10 +321,10 @@ export function App() {
   useEffect(() => api?.onCloseRequested?.(async () => {
     setCurrentTab('editor');
     const leave = await askConfirm({
-      title: 'Unsaved changes',
-      message: 'The macro you are editing has changes that are not saved. Close without saving them?',
-      confirmLabel: 'Close without saving',
-      cancelLabel: 'Keep editing',
+      title: t('Unsaved changes'),
+      message: t('The macro you are editing has changes that are not saved. Close without saving them?'),
+      confirmLabel: t('Close without saving'),
+      cancelLabel: t('Keep editing'),
       danger: true
     });
     if (leave) api.closeWindow(true);
@@ -332,21 +334,21 @@ export function App() {
   const loadOnBoard = async (profile) => {
     if (!serialManager.isReady || profile.steps.length === 0) return;
     const res = await serialManager.syncProfile(profile);
-    if (!res.ok) toast('error', `"${profile.name}" was not loaded: ${res.error}`);
-    else if (!res.unchanged) toast('success', serialManager.isBoard ? `"${profile.name}" is loaded on the board.` : `"${profile.name}" is ready to run.`);
+    if (!res.ok) toast('error', t('"{0}" was not loaded: {1}', profile.name, res.error));
+    else if (!res.unchanged) toast('success', serialManager.isBoard ? t('"{0}" is loaded on the board.', profile.name) : t('"{0}" is ready to run.', profile.name));
   };
 
   const switchTarget = async (profile) => {
     if (isActiveState(latest.current.telemetry.state)) {
       const confirmed = await askConfirm({
-        title: 'Macro is running',
-        message: `Stop the running macro and switch to "${profile.name}"?`,
-        confirmLabel: 'Stop and switch'
+        title: t('Macro is running'),
+        message: t('Stop the running macro and switch to "{0}"?', profile.name),
+        confirmLabel: t('Stop and switch')
       });
       if (!confirmed) return false;
       startRef.current.cancelled = true;
       if (!(await serialManager.stopAndWait())) {
-        toast('error', `${serialManager.who} did not stop, so the macro was not switched.`);
+        toast('error', t('{0} did not stop, so the macro was not switched.', serialManager.who));
         return false;
       }
     }
@@ -363,28 +365,28 @@ export function App() {
 
   const handleSaveProfile = (updated) => {
     if (updated.id === targetProfileId && isActiveState(telemetry.state)) {
-      toast('error', 'This macro is running. Stop it before saving changes.');
+      toast('error', t('This macro is running. Stop it before saving changes.'));
       return null;
     }
     const saved = profileStorage.updateProfile(updated);
     setProfiles(profileStorage.getProfiles());
-    serialManager.addLog('SYSTEM', `Saved "${saved.name}"`);
+    serialManager.addLog('SYSTEM', t('Saved "{0}"', saved.name));
     if (saved.id === targetProfileId && connection.isReady && saved.steps.length > 0) loadOnBoard(saved);
-    else toast('success', `Saved "${saved.name}".`);
+    else toast('success', t('Saved "{0}".', saved.name));
     return saved;
   };
 
   const handleCreateProfile = () => {
-    const created = profileStorage.createProfile('New macro');
+    const created = profileStorage.createProfile(t('New macro'));
     setProfiles(profileStorage.getProfiles());
     setEditorProfileId(created.id);
   };
 
   // Opening another macro from the Run page replaces the draft in the editor
   const canLeaveDraft = async () => !editorDirtyRef.current || askConfirm({
-    title: 'Unsaved changes',
-    message: `"${editorProfile.name}" has changes that are not saved. Continue without them?`,
-    confirmLabel: 'Discard changes',
+    title: t('Unsaved changes'),
+    message: t('"{0}" has changes that are not saved. Continue without them?', editorProfile.name),
+    confirmLabel: t('Discard changes'),
     danger: true
   });
   const openInEditor = async (id) => {
@@ -407,7 +409,7 @@ export function App() {
 
   const handleDeleteProfile = (id) => {
     if (id === targetProfileId && isActiveState(telemetry.state)) {
-      toast('error', 'This macro is running. Stop it before deleting it.');
+      toast('error', t('This macro is running. Stop it before deleting it.'));
       return;
     }
     const remaining = profileStorage.deleteProfile(id);
@@ -425,9 +427,9 @@ export function App() {
       const flowCount = await flowStore.importFrom(JSON.parse(text.replace(/^\uFEFF/, '')), macroIds);
       const parts = [];
       if (imported.length === 1) parts.push(`"${imported[0].name}"`);
-      else if (imported.length) parts.push(`${imported.length} macros`);
-      if (flowCount) parts.push(flowCount === 1 ? 'a flow' : `${flowCount} flows`);
-      toast('success', `Imported ${parts.join(' and ')}.`);
+      else if (imported.length) parts.push(t('{0} macros', imported.length));
+      if (flowCount) parts.push(flowCount === 1 ? t('a flow') : t('{0} flows', flowCount));
+      toast('success', t('Imported {0}.', parts.join(t(' and '))));
     } catch (err) {
       toast('error', err.message);
     }
@@ -436,7 +438,7 @@ export function App() {
   const handleExportAll = async () => {
     try {
       const count = profileStorage.exportAll(await flowStorage.pack(flowStore.flows));
-      toast('success', `Backup of ${count} macros and ${flowStore.flows.length} flows created.`);
+      toast('success', t('Backup of {0} macros and {1} flows created.', count, flowStore.flows.length));
     } catch (err) {
       toast('error', err.message);
     }
@@ -455,14 +457,14 @@ export function App() {
 
   const handleConnectHardware = async (portName) => {
     const ok = await serialManager.connectHardware(portName);
-    if (!ok) toast('error', `Could not connect to ${portName || serialManager.targetPort || 'a port'}. The board log on the Run page has details.`);
+    if (!ok) toast('error', t('Could not connect to {0}. The board log on the Run page has details.', portName || serialManager.targetPort || t('a port')));
     return ok;
   };
 
   const handleModeChange = async (mode) => {
     if (flowControl.state.isActive || serialManager.isActive()) handleStop();
     await serialManager.setMode(mode);
-    toast('success', `Now in use: ${modeInfo(mode).name}.`);
+    toast('success', t('Now in use: {0}.', t(modeInfo(mode).name)));
   };
 
   return (

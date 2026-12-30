@@ -2,6 +2,7 @@
 // No UI, no hardware and no screen access in here.
 import { MAX_JITTER_MS, MAX_LOOPS, LOOP_MODES, clampInt, newId } from './macroModel.js';
 import { resolveKey } from './keyCatalog.js';
+import { t } from './language.js';
 
 export const MAX_BLOCKS = 200;
 export const MAX_DEPTH = 6;
@@ -261,26 +262,26 @@ export const macrosOf = (flow) => {
 export function analyzeFlow(flow, { profiles = [], mode = 'board' } = {}) {
   const problems = [];
   const add = (blockId, message) => problems.push({ blockId, text: message });
-  if (!flow.process && mode !== 'mumu') add(null, 'Choose the window this flow is for.');
-  if (flow.blocks.length === 0) add(null, 'This flow has no blocks yet.');
+  if (!flow.process && mode !== 'mumu') add(null, t('Choose the window this flow is for.'));
+  if (flow.blocks.length === 0) add(null, t('This flow has no blocks yet.'));
 
   walk(flow, (b) => {
     if (b.type === 'IF') {
-      if (b.conditions.length === 0) add(b.id, 'Capture a picture for this check.');
-      else if (b.conditions.some((c) => c.looks.length === 0)) add(b.id, 'A picture is missing. Capture it again.');
+      if (b.conditions.length === 0) add(b.id, t('Capture a picture for this check.'));
+      else if (b.conditions.some((c) => c.looks.length === 0)) add(b.id, t('A picture is missing. Capture it again.'));
     }
     if (b.place) {
-      if (b.place.kind === 'found' && !sourceOf(flow, b.id)) add(b.id, 'There is no found picture to use here. Put this inside "Then" of a check, or choose a fixed spot.');
-      if (b.place.kind === 'point' && !b.place.point) add(b.id, 'Choose the spot in the window.');
+      if (b.place.kind === 'found' && !sourceOf(flow, b.id)) add(b.id, t('There is no found picture to use here. Put this inside "Then" of a check, or choose a fixed spot.'));
+      if (b.place.kind === 'point' && !b.place.point) add(b.id, t('Choose the spot in the window.'));
     }
-    if (b.type === 'CLICK' && b.button !== 'left' && mode === 'mumu') add(b.id, 'Android only knows taps. Choose the left click for MuMu.');
-    if (b.type === 'DRAG' && b.to.kind === 'point' && !b.to.point) add(b.id, 'Choose where to drag to.');
-    if (b.type === 'KEY' && !resolveKey(b.key).code) add(b.id, 'Choose a key.');
+    if (b.type === 'CLICK' && b.button !== 'left' && mode === 'mumu') add(b.id, t('Android only knows taps. Choose the left click for MuMu.'));
+    if (b.type === 'DRAG' && b.to.kind === 'point' && !b.to.point) add(b.id, t('Choose where to drag to.'));
+    if (b.type === 'KEY' && !resolveKey(b.key).code) add(b.id, t('Choose a key.'));
     if (b.type === 'MACRO') {
       const macro = profiles.find((p) => p.id === b.macroId);
-      if (!macro) add(b.id, 'Choose a macro.');
-      else if (macro.steps.length === 0) add(b.id, `"${macro.name}" has no steps.`);
-      else if (macro.steps.some((s) => s.action !== 'DELAY' && !resolveKey(s.key).code)) add(b.id, `"${macro.name}" has a key that cannot be sent.`);
+      if (!macro) add(b.id, t('Choose a macro.'));
+      else if (macro.steps.length === 0) add(b.id, t('"{0}" has no steps.', macro.name));
+      else if (macro.steps.some((s) => s.action !== 'DELAY' && !resolveKey(s.key).code)) add(b.id, t('"{0}" has a key that cannot be sent.', macro.name));
     }
   });
   return problems;

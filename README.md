@@ -1,4 +1,4 @@
-# Macro Control Center 2.4
+# Macro Control Center 2.5
 > **Keyboard and mouse automation, through an ESP32 over Bluetooth or without any board**
 
 ---
@@ -82,6 +82,7 @@ In the last two modes a second mouse pointer shows where the app is working.
 ### 2. Client Desktop Application (`client/`)
 - **Four pages**: *Run* shows the selected macro as a row of keycaps and lists all macros, *Edit* changes them, *Flow* builds flows, *Settings* holds the rest. Start, Pause and Stop stay at the bottom of every page.
 - **Display Size**: Opens at 120%. Choose 100% to 150% in Settings, or press `Ctrl +`, `Ctrl -` and `Ctrl 0`.
+- **Thai and English**: The `TH/EN` button at the top, or *Language* in Settings, switches every window at once, even while a macro runs. Key names stay in English. The app starts in English until you choose.
 - **Floating Panel**: A small always-on-top panel (button next to Minimize, also shown while a macro runs) with the state, Pause and Stop.
 - **Pause When You Leave the Window**: `FocusMonitor.exe` watches which window is in front. The macro pauses when you leave the chosen window and carries on when you come back.
 - **Macro Editor**: Record keys (combos such as Ctrl+C are kept), turn text into key presses, undo/redo, drag to reorder, and checks for size, unknown keys and keys that are never released.
@@ -295,16 +296,18 @@ Macro Control Center/
 │   │   ├── virtual.cjs                   # Runs VirtualBoard.exe in place of the board
 │   │   ├── mumu.cjs                      # Finds the MuMu players and the app in front
 │   │   ├── finder.cjs                    # Pictures of flows and ScreenFinder.exe
+│   │   ├── language.cjs                  # Thai or English for the texts of this side
 │   │   ├── stopKeys.cjs                  # F8 together with Ctrl, Alt, Shift and Win
 │   │   ├── picker.html                   # Frozen screen to capture, test and choose on
 │   │   ├── store.cjs                     # Saved macros and settings
 │   │   └── preload.cjs                   # Secure Context Isolation Bridge
+│   ├── locales/th.json                   # Every text in Thai. The English text is the key
 │   ├── public/
 │   │   ├── favicon.ico                   # Web favicon
 │   │   └── icon.png                      # Web app icon
 │   ├── src/
 │   │   ├── components/                   # React Components (RunView, MacroEditor, FlowView, SettingsView, RunBar, OverlayHUD)
-│   │   ├── services/                     # SerialManager, input modes, FocusGuard, flow model and runner, KeyCatalog, Storage
+│   │   ├── services/                     # SerialManager, input modes, FocusGuard, flow model and runner, KeyCatalog, Storage, language
 │   │   ├── App.jsx                       # Main App Shell & State Router
 │   │   └── index.css                     # Colors and styles
 │   ├── scripts/ensure-electron.cjs       # Repairs an incomplete Electron install

@@ -1,4 +1,5 @@
 import { storage } from './storage.js';
+import { t } from './language.js';
 
 const SHORTCUTS_STORAGE_KEY = 'macro_control_global_shortcuts';
 
@@ -47,10 +48,10 @@ export function shortcutProblem(action, shortcut, current) {
   const parts = shortcut.split('+');
   const hasStrongModifier = parts.includes('Ctrl') || parts.includes('Alt');
   if (!hasStrongModifier && !SAFE_ALONE.test(parts[parts.length - 1])) {
-    return `${shortcut} is needed for typing. Add Ctrl or Alt, or use a function key.`;
+    return t('{0} is needed for typing. Add Ctrl or Alt, or use a function key.', shortcut);
   }
   const clash = Object.keys(DEFAULT_SHORTCUTS).find((name) => name !== action && current[name] === shortcut);
-  return clash ? `${shortcut} is already used for ${SHORTCUT_LABELS[clash]}.` : null;
+  return clash ? t('{0} is already used for {1}.', shortcut, t(SHORTCUT_LABELS[clash])) : null;
 }
 
 class ShortcutSettings {

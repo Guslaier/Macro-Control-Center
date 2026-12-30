@@ -2,6 +2,7 @@
 import { FlowEnd, FlowRunner } from './flowRunner.js';
 import { serialManager } from './serialManager.js';
 import { isHiddenMode } from './inputMode.js';
+import { t } from './language.js';
 
 const MAX_LOG = 300;
 const api = () => window.electronAPI?.flow;
@@ -75,7 +76,7 @@ class FlowControl {
     this.listeners = new Set();
     // The BOOT button, the kill switch, the safety stop and a pulled cable all end live mode
     serialManager.onTelemetry(({ state }) => {
-      if (this.isLive && state !== 'live') this.runner?.stop(`${serialManager.who} stopped.`, false);
+      if (this.isLive && state !== 'live') this.runner?.stop(t('{0} stopped.', serialManager.who), false);
       this.isLive = state === 'live';
     });
   }
@@ -100,7 +101,7 @@ class FlowControl {
 
   /** Resolves when the flow has ended: { ok, text } */
   async start(flow, { profiles, isDry = false }) {
-    if (this.runner) return { ok: false, text: 'A flow is already running.' };
+    if (this.runner) return { ok: false, text: t('A flow is already running.') };
     const { mode } = serialManager;
     const mouse = {};
     const toRun = flowForMode(flow, mode);
@@ -116,7 +117,7 @@ class FlowControl {
     });
     this.lines = [];
     this.state = { ...IDLE, isActive: true, isDry, flowId: flow.id, name: flow.name, mode: 'run', startedAt: Date.now() };
-    this.log({ type: 'start', text: isDry ? 'Trying it out. Nothing is really pressed or clicked.' : 'Started.', blockId: null });
+    this.log({ type: 'start', text: isDry ? t('Trying it out. Nothing is really pressed or clicked.') : t('Started.'), blockId: null });
     api().setRunning(true);
     try {
       return await this.runner.run(toRun);
@@ -128,7 +129,7 @@ class FlowControl {
     }
   }
 
-  stop(message = 'Stopped.') { this.runner?.stop(message); }
+  stop(message = t('Stopped.')) { this.runner?.stop(message); }
   pause() { this.runner?.pause(); }
   resume() { this.runner?.resume(); }
 }

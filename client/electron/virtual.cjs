@@ -5,6 +5,7 @@ const path = require('path');
 const readline = require('readline');
 const { spawn } = require('child_process');
 const { isCompetitiveApp } = require('./mumu.cjs');
+const { t } = require('./language.cjs');
 
 const EXE = path.join(__dirname, 'bin/VirtualBoard.exe');
 const PREFIX = 'virtual:';
@@ -34,7 +35,7 @@ class VirtualLink {
     if (!MODES.includes(mode)) return { success: false, error: 'Unknown mode' };
     if (this.child && this.mode === mode) return { success: true, port, alreadyOpen: true };
     await this.disconnect();
-    if (!fs.existsSync(EXE)) return { success: false, error: 'VirtualBoard.exe is missing from the app folder. An antivirus program may have removed it.' };
+    if (!fs.existsSync(EXE)) return { success: false, error: t('VirtualBoard.exe is missing from the app folder. An antivirus program may have removed it.') };
 
     // detached: otherwise Windows ends it together with a killed app, before it can release what it holds.
     // It ends by itself as soon as its input is closed.

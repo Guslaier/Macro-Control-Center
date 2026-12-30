@@ -1,6 +1,7 @@
 import { storage } from './storage.js';
 import { INPUT_MODE_KEY, WINDOW_TARGET_KEY, modeInfo, portOfMode } from './inputMode.js';
 import { DEFAULT_LIMITS, analyzeProfile, buildSyncPacket } from './macroModel.js';
+import { t } from './language.js';
 
 const SAVED_PORT_KEY = 'macro_control_target_port';
 const HEARTBEAT_MS = 500; // the board stops the macro after 2s without one
@@ -135,8 +136,12 @@ export class SerialManager {
 
   get isBoard() { return this.mode === 'board'; }
   /** What the messages call the one that presses the keys */
-  get who() { return this.isBoard ? 'The board' : 'The macro player'; }
-  textOf(code) { return BOARD_ERRORS[code]?.replace(/^The board/, this.who); }
+  get who() { return this.isBoard ? t('The board') : t('The macro player'); }
+  textOf(code) {
+    const text = BOARD_ERRORS[code];
+    if (!text) return undefined;
+    return !this.isBoard && text.startsWith('The board') ? t(text).replace(t('The board'), this.who) : t(text);
+  }
 
   notifyConnection() {
     const state = this.getConnection();
@@ -214,11 +219,11 @@ export class SerialManager {
     const target = this.isBoard ? portPath || this.targetPort : portOfMode(this.mode);
     if (!target) {
       this.wantConnection = false;
-      if (!silent) this.addLog('ERR', 'Cannot connect: no serial port selected.');
+      if (!silent) this.addLog('ERR', t('Cannot connect: no serial port selected.'));
       return false;
     }
 
-    if (!silent) this.addLog('SYSTEM', this.isBoard ? `Opening ${target}...` : `Mode: ${modeInfo(this.mode).name}`);
+    if (!silent) this.addLog('SYSTEM', this.isBoard ? t('Opening {0}...', target) : t('Mode: {0}', t(modeInfo(this.mode).name)));
     const res = await api.connectSerial(target).catch((err) => ({ success: false, error: err.message }));
     if (res?.success) {
       // Normally the status event has already arrived. After a page reload the port was still
@@ -228,9 +233,9 @@ export class SerialManager {
     }
 
     if (!silent) {
-      this.addLog('ERR', `Failed to open ${target}: ${res?.error || 'Unknown error'}`);
+      this.addLog('ERR', t('Failed to open {0}: {1}', target, res?.error || t('Unknown error')));
       if (/access denied/i.test(res?.error || '')) {
-        this.addLog('SYSTEM', 'Another program is using this port. Close Arduino Serial Monitor or similar.');
+        this.addLog('SYSTEM', t('Another program is using this port. Close Arduino Serial Monitor or similar.'));
       }
     }
     if (this.wantConnection) this.scheduleReconnect();
@@ -246,7 +251,7 @@ export class SerialManager {
     this.infoPending = false;
     this.limits = { ...DEFAULT_LIMITS };
     clearTimeout(this.noReplyTimer);
-    const lost = this.isBoard ? 'The connection to the board was lost.' : 'The macro player ended unexpectedly.';
+    const lost = this.isBoard ? t('The connection to the board was lost.') : t('The macro player ended unexpectedly.');
     this.finishSync({ ok: false, error: lost });
     this.failLive(lost);
     this.finishRun();
@@ -257,18 +262,18 @@ export class SerialManager {
         if (!this.passive) storage.setItem(SAVED_PORT_KEY, status.port);
       }
       this.stopReconnect();
-      if (this.isBoard) this.addLog('SYSTEM', `Connected to ${this.targetPort} @ 115200 baud. Waiting for the board...`);
+      if (this.isBoard) this.addLog('SYSTEM', t('Connected to {0} @ 115200 baud. Waiting for the board...', this.targetPort));
       if (!this.passive) {
         this.startHeartbeat();
         this.noReplyTimer = setTimeout(() => {
-          this.addLog('ERR', this.isBoard ? `${this.targetPort} is open but nothing answers. Check that this is the ESP32 and that the firmware is flashed.` : 'The macro player does not answer.');
+          this.addLog('ERR', this.isBoard ? t('{0} is open but nothing answers. Check that this is the ESP32 and that the firmware is flashed.', this.targetPort) : t('The macro player does not answer.'));
         }, NO_REPLY_WARNING_MS);
       }
     } else {
       this.stopHeartbeat();
       this.notifyTelemetry(OFFLINE_TELEMETRY); // nothing the board said before is true any more
       if (wasConnected) {
-        this.addLog('SYSTEM', `${this.isBoard ? 'Hardware port disconnected' : 'The macro player ended'}${status.error ? `: ${status.error}` : ''}`);
+        this.addLog('SYSTEM', `${this.isBoard ? t('Hardware port disconnected') : t('The macro player ended')}${status.error ? `: ${status.error}` : ''}`);
       }
       if (this.wantConnection && !status.manual) this.scheduleReconnect();
     }
@@ -277,7 +282,7 @@ export class SerialManager {
 
   scheduleReconnect() {
     if (this.passive || this.reconnectTimer) return;
-    if (this.isBoard) this.addLog('SYSTEM', `Waiting for ${this.targetPort || 'an ESP32'}. It will connect by itself when it is available.`);
+    if (this.isBoard) this.addLog('SYSTEM', t('Waiting for {0}. It will connect by itself when it is available.', this.targetPort || t('an ESP32')));
     const attempt = async () => {
       const ports = this.isBoard ? await this.listAvailablePorts().catch(() => []) : [{ name: portOfMode(this.mode) }];
       const pick = ports.find((p) => (!this.isBoard || (this.targetPort ? p.name === this.targetPort : p.isRecommended)));
@@ -320,7 +325,7 @@ export class SerialManager {
   // --- Web Serial (when the page runs in Chrome or Edge instead of the desktop app) ---
   async connectWebSerial() {
     if (typeof navigator === 'undefined' || !('serial' in navigator)) {
-      this.addLog('ERR', 'This browser cannot use serial ports. Use the desktop app, Chrome or Edge.');
+      this.addLog('ERR', t('This browser cannot use serial ports. Use the desktop app, Chrome or Edge.'));
       return false;
     }
     try {
@@ -332,7 +337,7 @@ export class SerialManager {
       this.readWebSerial(port);
       return true;
     } catch (err) {
-      this.addLog('ERR', `Web Serial connection failed: ${err.message}`);
+      this.addLog('ERR', t('Web Serial connection failed: {0}', err.message));
       return false;
     }
   }
@@ -378,9 +383,9 @@ export class SerialManager {
       // The board restarted by itself, so it no longer runs what we think it runs
       this.isReady = false;
       this.syncedPacket = null;
-      this.finishSync({ ok: false, error: 'The board restarted.' });
-      this.failLive('The board restarted.');
-      this.addLog('ERR', 'The board restarted unexpectedly.', { notify: true });
+      this.finishSync({ ok: false, error: t('The board restarted.') });
+      this.failLive(t('The board restarted.'));
+      this.addLog('ERR', t('The board restarted unexpectedly.'), { notify: true });
       this.notifyTelemetry(OFFLINE_TELEMETRY);
       this.notifyConnection();
     }
@@ -388,7 +393,7 @@ export class SerialManager {
     if (line === 'ACK:PONG' || line === 'ACK:HEARTBEAT') return;
     if (line.startsWith('DONE:') || line.startsWith('FAIL:')) {
       const [number, code] = line.slice(5).split(' ');
-      this.finishLiveCall(Number(number), code ? { ok: false, error: this.textOf(code) || `${this.who} reported: ${code}` } : { ok: true });
+      this.finishLiveCall(Number(number), code ? { ok: false, error: this.textOf(code) || t('{0} reported: {1}', this.who, code) } : { ok: true });
       return;
     }
 
@@ -417,7 +422,7 @@ export class SerialManager {
           ble: data.ble ?? 0
         });
       } catch (e) {
-        this.addLog('ERR', `Unreadable status: ${payload}`);
+        this.addLog('ERR', t('Unreadable status: {0}', payload));
       }
     } else if (header === 'INFO') {
       this.infoPending = false;
@@ -445,7 +450,7 @@ export class SerialManager {
       else if (payload === 'RESUME_OK') this.notifyTelemetry({ state: 'run' });
       else if (payload === 'SYNC_OK') this.finishSync({ ok: true });
     } else if (header === 'ERR') {
-      const error = this.textOf(payload) || `${this.who} reported: ${payload}`;
+      const error = this.textOf(payload) || t('{0} reported: {1}', this.who, payload);
       this.finishRun();
       if (this.pendingLive) this.finishLiveStart({ ok: false, error });
       else if (SYNC_ERRORS.has(payload) && this.pendingSync) this.finishSync({ ok: false, error });
@@ -453,12 +458,12 @@ export class SerialManager {
     } else if (header === 'WARN' && payload === 'KILL_SWITCH') {
       this.notifyTelemetry({ state: 'stop' });
       if (Date.now() - this.connectedAt < PORT_OPEN_PULSE_MS) {
-        this.addLog('SYSTEM', 'The BOOT line changed while the port was opening. This is normal.');
+        this.addLog('SYSTEM', t('The BOOT line changed while the port was opening. This is normal.'));
       } else {
-        this.addLog('ERR', 'Stopped with the BOOT button on the board.', { notify: true });
+        this.addLog('ERR', t('Stopped with the BOOT button on the board.'), { notify: true });
       }
     } else if (header === 'WARN' && payload.includes('IDLE')) {
-      this.addLog('ERR', `Safety stop: ${this.isBoard ? 'the board' : 'the macro player'} heard nothing from the app for 2 seconds.`, { notify: true });
+      this.addLog('ERR', t('Safety stop: {0} heard nothing from the app for 2 seconds.', this.isBoard ? t('the board') : t('the macro player')), { notify: true });
       this.notifyTelemetry({ state: 'idle' });
     }
   }
@@ -470,7 +475,7 @@ export class SerialManager {
     clearTimeout(this.noReplyTimer);
     this.notifyConnection();
     if (this.passive) return;
-    this.addLog('SYSTEM', `${this.who} is ready.`);
+    this.addLog('SYSTEM', t('{0} is ready.', this.who));
     this.aim(this.windowTarget);
     this.infoPending = true;
     this.sendRaw('CMD:INFO\n', { silent: true });
@@ -497,10 +502,10 @@ export class SerialManager {
         error = err.message;
       }
     } else {
-      error = 'Hardware not connected';
+      error = t('Hardware not connected');
     }
 
-    if (error && !silent) this.addLog('ERR', `Send error: ${error}`);
+    if (error && !silent) this.addLog('ERR', t('Send error: {0}', error));
     return !error;
   }
 
@@ -540,7 +545,7 @@ export class SerialManager {
   }
 
   unstickKeys() {
-    this.addLog('SYSTEM', 'Releasing all keys...');
+    this.addLog('SYSTEM', t('Releasing all keys...'));
     return this.sendCommand('UNSTICK');
   }
 
@@ -556,7 +561,7 @@ export class SerialManager {
   }
 
   async runSync(profile) {
-    if (!this.isReady) return { ok: false, error: this.isBoard ? 'The board is not connected.' : 'The macro player is not running.' };
+    if (!this.isReady) return { ok: false, error: this.isBoard ? t('The board is not connected.') : t('The macro player is not running.') };
     if (this.isSynced(profile)) return { ok: true, unchanged: true };
     if (this.isActive()) return { ok: false, error: this.textOf('BUSY') };
     const check = analyzeProfile(profile, this.limits);
@@ -564,11 +569,11 @@ export class SerialManager {
 
     const { packet } = buildSyncPacket(profile);
     const done = new Promise((resolve) => {
-      const timer = setTimeout(() => this.finishSync({ ok: false, error: `${this.who} did not confirm the macro.` }), SYNC_TIMEOUT_MS);
+      const timer = setTimeout(() => this.finishSync({ ok: false, error: t('{0} did not confirm the macro.', this.who) }), SYNC_TIMEOUT_MS);
       this.pendingSync = { resolve, timer };
     });
     this.syncedPacket = null;
-    if (!(await this.sendRaw(packet))) this.finishSync({ ok: false, error: 'The macro could not be sent.' });
+    if (!(await this.sendRaw(packet))) this.finishSync({ ok: false, error: t('The macro could not be sent.') });
 
     const result = await done;
     if (result.ok) this.syncedPacket = packet;
@@ -579,15 +584,15 @@ export class SerialManager {
 
   /** Switches the board to live mode. Nothing is written to its flash. Resolves to { ok, error }. */
   async startLive() {
-    if (!this.isReady) return { ok: false, error: this.isBoard ? 'Connect the ESP32 first.' : 'The macro player is not running.' };
-    if (!this.limits.live) return { ok: false, error: 'The board needs firmware 2.2.0 or newer to run flows.' };
+    if (!this.isReady) return { ok: false, error: this.isBoard ? t('Connect the ESP32 first.') : t('The macro player is not running.') };
+    if (!this.limits.live) return { ok: false, error: t('The board needs firmware 2.2.0 or newer to run flows.') };
     if (this.isActive() || this.pendingLive) return { ok: false, error: this.textOf('BUSY') };
     await this.syncQueue; // a macro may still be on its way to the board
     const done = new Promise((resolve) => {
-      const timer = setTimeout(() => this.finishLiveStart({ ok: false, error: `${this.who} did not answer.` }), this.mode === 'mumu' ? MUMU_START_TIMEOUT_MS : LIVE_START_TIMEOUT_MS);
+      const timer = setTimeout(() => this.finishLiveStart({ ok: false, error: t('{0} did not answer.', this.who) }), this.mode === 'mumu' ? MUMU_START_TIMEOUT_MS : LIVE_START_TIMEOUT_MS);
       this.pendingLive = { resolve, timer };
     });
-    if (!(await this.sendCommand('LIVE'))) this.finishLiveStart({ ok: false, error: `${this.who} could not be reached.` });
+    if (!(await this.sendCommand('LIVE'))) this.finishLiveStart({ ok: false, error: t('{0} could not be reached.', this.who) });
     return done;
   }
 
@@ -603,10 +608,10 @@ export class SerialManager {
   live(action, a = 0, b = 0) {
     const number = (this.liveNumber += 1);
     return new Promise((resolve) => {
-      const timer = setTimeout(() => this.finishLiveCall(number, { ok: false, error: `${this.who} did not answer.` }), LIVE_TIMEOUT_MS);
+      const timer = setTimeout(() => this.finishLiveCall(number, { ok: false, error: t('{0} did not answer.', this.who) }), LIVE_TIMEOUT_MS);
       this.liveCalls.set(number, { resolve, timer });
       this.sendRaw(`DO:${number} ${action} ${a} ${b}\n`, { silent: true }).then((isSent) => {
-        if (!isSent) this.finishLiveCall(number, { ok: false, error: `${this.who} could not be reached.` });
+        if (!isSent) this.finishLiveCall(number, { ok: false, error: t('{0} could not be reached.', this.who) });
       });
     });
   }

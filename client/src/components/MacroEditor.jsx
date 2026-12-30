@@ -16,6 +16,7 @@ import { KeyPicker } from './KeyPicker';
 import { KeyCap, MacroSequence } from './MacroSequence';
 import { NumberField } from './NumberField';
 import { Menu, Segmented } from './ui';
+import { t, useLanguage } from '../services/language.js';
 
 const HISTORY_LIMIT = 100;
 const COALESCE_MS = 800; // quick edits of one field undo together
@@ -74,6 +75,7 @@ const StepRow = React.memo(function StepRow({
   step, index, rail, isCapturing, isDragged, isDropTarget, onEdit, onRemove, onDuplicate, onCapture, onOpenPicker,
   onDragStart, onDragOver, onDrop, onDragEnd
 }) {
+  useLanguage(); // draws it again, although none of its own data changed
   const rowRef = useRef(null);
   const isTimed = step.action === 'TAP' || step.action === 'DELAY';
   const className = ['step-grid', 'step-row', isCapturing && 'capturing', isDragged && 'dragged', isDropTarget && 'drop-target']
@@ -90,24 +92,24 @@ const StepRow = React.memo(function StepRow({
           onDragStart(e, index);
         }}
         onDragEnd={onDragEnd}
-        title="Drag to move this step"
+        title={t('Drag to move this step')}
       >
         <GripVertical size={12} /> {index + 1}
       </div>
 
-      <select value={step.action} aria-label={`Step ${index + 1} action`} onChange={(e) => onEdit(index, { action: e.target.value })}>
-        <option value="TAP">Tap</option>
-        <option value="DOWN">Hold</option>
-        <option value="UP">Release</option>
-        <option value="DELAY">Wait</option>
+      <select value={step.action} aria-label={t('Step {0} action', index + 1)} onChange={(e) => onEdit(index, { action: e.target.value })}>
+        <option value="TAP">{t('Tap')}</option>
+        <option value="DOWN">{t('Hold')}</option>
+        <option value="UP">{t('Release')}</option>
+        <option value="DELAY">{t('Wait')}</option>
       </select>
 
-      {step.action === 'DELAY' ? <span className="step-none">No key</span> : (
+      {step.action === 'DELAY' ? <span className="step-none">{t('No key')}</span> : (
         <div className="step-key">
-          <button type="button" className="step-key-set" onClick={() => onCapture(isCapturing ? null : index)} title={isCapturing ? 'Press the key now. Click to cancel.' : 'Click, then press a key'}>
-            {isCapturing ? <strong>Press a key</strong> : <KeyCap step={step} />}
+          <button type="button" className="step-key-set" onClick={() => onCapture(isCapturing ? null : index)} title={isCapturing ? t('Press the key now. Click to cancel.') : t('Click, then press a key')}>
+            {isCapturing ? <strong>{t('Press a key')}</strong> : <KeyCap step={step} />}
           </button>
-          <button type="button" className="btn quiet icon" style={{ width: 26, height: 26 }} onClick={() => onOpenPicker(index)} aria-label="Choose from a list of keys" title="Choose from a list of keys">
+          <button type="button" className="btn quiet icon" style={{ width: 26, height: 26 }} onClick={() => onOpenPicker(index)} aria-label={t('Choose from a list of keys')} title={t('Choose from a list of keys')}>
             <Keyboard size={14} />
           </button>
         </div>
@@ -120,32 +122,32 @@ const StepRow = React.memo(function StepRow({
             max={MAX_DURATION_MS}
             value={step.duration}
             onCommit={(duration) => onEdit(index, { duration }, `duration-${step.id}`)}
-            aria-label="Milliseconds"
-            title={step.action === 'TAP' ? 'How long the key is pressed (ms)' : 'How long to wait (ms)'}
+            aria-label={t('Milliseconds')}
+            title={step.action === 'TAP' ? t('How long the key is pressed (ms)') : t('How long to wait (ms)')}
           />
           <NumberField
             min={0}
             max={MAX_JITTER_MS}
             value={step.jitter}
             onCommit={(jitter) => onEdit(index, { jitter }, `jitter-${step.id}`)}
-            aria-label="Timing variation in milliseconds"
-            title="Timing variation (±ms)"
+            aria-label={t('Timing variation in milliseconds')}
+            title={t('Timing variation (±ms)')}
           />
         </>
-      ) : <span className="step-none step-instant" title="Add a Wait step after it to keep the key down">Instant</span>}
+      ) : <span className="step-none step-instant" title={t('Add a Wait step after it to keep the key down')}>{t('Instant')}</span>}
 
       <input
         type="text"
         value={step.note || ''}
         maxLength={200}
-        placeholder="Note"
-        aria-label={`Step ${index + 1} note`}
+        placeholder={t('Note')}
+        aria-label={t('Step {0} note', index + 1)}
         onChange={(e) => onEdit(index, { note: e.target.value }, `note-${step.id}`)}
       />
 
       <div className="step-actions">
-        <button type="button" className="btn quiet icon" onClick={() => onDuplicate(index)} aria-label="Duplicate step" title="Duplicate step"><Copy size={13} /></button>
-        <button type="button" className="btn quiet icon" onClick={() => onRemove(index)} aria-label="Delete step" title="Delete step"><Trash2 size={13} /></button>
+        <button type="button" className="btn quiet icon" onClick={() => onDuplicate(index)} aria-label={t('Duplicate step')} title={t('Duplicate step')}><Copy size={13} /></button>
+        <button type="button" className="btn quiet icon" onClick={() => onRemove(index)} aria-label={t('Delete step')} title={t('Delete step')}><Trash2 size={13} /></button>
       </div>
     </div>
   );
@@ -156,19 +158,19 @@ function RecorderPanel({ isRecording, steps, jitter, setJitter, append, setAppen
     <div className={`tool-panel ${isRecording ? 'recording' : ''}`}>
       <div className="tool-head">
         {isRecording && <i className="rec-dot" />}
-        <strong>{isRecording ? 'Recording. Press Esc when you are done.' : 'Recording finished'}</strong>
+        <strong>{isRecording ? t('Recording. Press Esc when you are done.') : t('Recording finished')}</strong>
         {isRecording
-          ? <button type="button" id="btn-stop-recording" className="btn" onClick={onStop}>Finish</button>
-          : <button type="button" className="btn quiet" onClick={onAgain}>Record again</button>}
-        <button type="button" id="btn-cancel-recording" className="btn quiet" onClick={onCancel}>Discard</button>
-        <button type="button" id="btn-apply-recorded" className="btn primary" disabled={steps.length === 0} onClick={onInsert}>Add {steps.length} steps</button>
+          ? <button type="button" id="btn-stop-recording" className="btn" onClick={onStop}>{t('Finish')}</button>
+          : <button type="button" className="btn quiet" onClick={onAgain}>{t('Record again')}</button>}
+        <button type="button" id="btn-cancel-recording" className="btn quiet" onClick={onCancel}>{t('Discard')}</button>
+        <button type="button" id="btn-apply-recorded" className="btn primary" disabled={steps.length === 0} onClick={onInsert}>{t('Add')} {steps.length} {t('steps')}</button>
       </div>
       <div className="rec-preview">
-        {steps.length === 0 ? 'Press the keys you want. Keys pressed together are kept as a combo.' : <MacroSequence steps={steps} followEnd />}
+        {steps.length === 0 ? t('Press the keys you want. Keys pressed together are kept as a combo.') : <MacroSequence steps={steps} followEnd />}
       </div>
       <div className="panel-options">
-        <label><input type="checkbox" checked={jitter} onChange={(e) => setJitter(e.target.checked)} /> Add timing variation</label>
-        <label><input type="checkbox" checked={append} onChange={(e) => setAppend(e.target.checked)} /> Keep the steps already here</label>
+        <label><input type="checkbox" checked={jitter} onChange={(e) => setJitter(e.target.checked)} /> {t('Add timing variation')}</label>
+        <label><input type="checkbox" checked={append} onChange={(e) => setAppend(e.target.checked)} /> {t('Keep the steps already here')}</label>
       </div>
     </div>
   );
@@ -183,18 +185,18 @@ function TextPanel({ onInsert, onClose }) {
   return (
     <div className="tool-panel">
       <div className="tool-head">
-        <strong>Type text</strong>
-        <button type="button" className="btn quiet" onClick={onClose}>Close</button>
-        <button type="button" id="btn-insert-text" className="btn primary" disabled={steps.length === 0} onClick={() => onInsert(steps)}>Add {steps.length} steps</button>
+        <strong>{t('Type text')}</strong>
+        <button type="button" className="btn quiet" onClick={onClose}>{t('Close')}</button>
+        <button type="button" id="btn-insert-text" className="btn primary" disabled={steps.length === 0} onClick={() => onInsert(steps)}>{t('Add')} {steps.length} {t('steps')}</button>
       </div>
-      <textarea id="input-text-to-steps" rows={2} autoFocus value={text} onChange={(e) => setText(e.target.value)} placeholder="Text the macro should type. A new line presses Enter." />
+      <textarea id="input-text-to-steps" rows={2} autoFocus value={text} onChange={(e) => setText(e.target.value)} placeholder={t('Text the macro should type. A new line presses Enter.')} />
       <div className="panel-options">
-        <label>Press for <NumberField min={MIN_DURATION_MS} max={1000} value={holdMs} onCommit={setHoldMs} /> ms</label>
-        <label>Between keys <NumberField min={0} max={5000} value={gapMs} onCommit={setGapMs} /> ms</label>
-        <span className="small">Uses a US keyboard layout.</span>
+        <label>{t('Press for')} <NumberField min={MIN_DURATION_MS} max={1000} value={holdMs} onCommit={setHoldMs} /> {t('ms')}</label>
+        <label>{t('Between keys')} <NumberField min={0} max={5000} value={gapMs} onCommit={setGapMs} /> {t('ms')}</label>
+        <span className="small">{t('Uses a US keyboard layout.')}</span>
       </div>
       {unsupported.length > 0 && (
-        <div className="notice" style={{ marginTop: 8 }}><AlertTriangle size={14} /> <span>Skipped, not on a US layout: {unsupported.slice(0, 12).join(' ')}</span></div>
+        <div className="notice" style={{ marginTop: 8 }}><AlertTriangle size={14} /> <span>{t('Skipped, not on a US layout:')} {unsupported.slice(0, 12).join(' ')}</span></div>
       )}
     </div>
   );
@@ -219,8 +221,9 @@ export function MacroEditor({
   onImportProfile
 }) {
   const { draft, draftRef, edit, undo, redo, canUndo, canRedo } = useDraft(savedProfile);
+  const language = useLanguage();
   const isDirty = useMemo(() => JSON.stringify(draft) !== JSON.stringify(savedProfile), [draft, savedProfile]);
-  const problems = useMemo(() => analyzeProfile(draft, limits), [draft, limits]);
+  const problems = useMemo(() => analyzeProfile(draft, limits), [draft, limits, language]);
 
   const [capturingIdx, setCapturingIdx] = useState(null);
   const [pickerIdx, setPickerIdx] = useState(null);
@@ -258,9 +261,9 @@ export function MacroEditor({
   };
 
   const confirmLosingEdits = async () => !isDirty || askConfirm({
-    title: 'Unsaved changes',
-    message: `"${draft.name}" has changes that are not saved. Continue without them?`,
-    confirmLabel: 'Discard changes',
+    title: t('Unsaved changes'),
+    message: t('"{0}" has changes that are not saved. Continue without them?', draft.name),
+    confirmLabel: t('Discard changes'),
     danger: true
   });
 
@@ -346,7 +349,7 @@ export function MacroEditor({
 
   const canCapture = () => {
     if (!isRunning) return true;
-    toast('warning', 'Stop the running macro before recording keys.');
+    toast('warning', t('Stop the running macro before recording keys.'));
     return false;
   };
   const startCapture = useCallback((index) => {
@@ -365,7 +368,7 @@ export function MacroEditor({
       e.stopPropagation();
       const key = resolveKeyFromEvent(e);
       if (!key.code) {
-        toast('warning', 'That key cannot be sent.');
+        toast('warning', t('That key cannot be sent.'));
         return;
       }
       editStep(capturingIdx, { key: key.id });
@@ -458,17 +461,17 @@ export function MacroEditor({
   };
   const discard = async () => {
     if (await askConfirm({
-      title: 'Discard changes',
-      message: `Go back to the last saved version of "${draft.name}"?`,
-      confirmLabel: 'Discard changes',
+      title: t('Discard changes'),
+      message: t('Go back to the last saved version of "{0}"?', draft.name),
+      confirmLabel: t('Discard changes'),
       danger: true
     })) edit(savedProfile);
   };
   const remove = async () => {
     if (await askConfirm({
-      title: 'Delete macro',
-      message: `Delete "${savedProfile.name}"? This cannot be undone.`,
-      confirmLabel: 'Delete',
+      title: t('Delete macro'),
+      message: t('Delete "{0}"? This cannot be undone.', savedProfile.name),
+      confirmLabel: t('Delete'),
       danger: true
     })) onDeleteProfile(draft.id);
   };
@@ -491,52 +494,52 @@ export function MacroEditor({
   return (
     <div className="page editor">
       <div className="editor-head">
-        <select id="select-active-profile-dropdown" value={draft.id} onChange={(e) => switchProfile(e.target.value)} aria-label="Macro to edit" title="Macro to edit">
+        <select id="select-active-profile-dropdown" value={draft.id} onChange={(e) => switchProfile(e.target.value)} aria-label={t('Macro to edit')} title={t('Macro to edit')}>
           {profiles.map((p) => (
-            <option key={p.id} value={p.id}>{p.name}{p.id === targetProfileId ? ' (selected to run)' : ''}</option>
+            <option key={p.id} value={p.id}>{p.name}{p.id === targetProfileId ? ` ${t('(selected to run)')}` : ''}</option>
           ))}
         </select>
         {isLocked
-          ? <span id="badge-locked-status" className="badge bad">Running</span>
+          ? <span id="badge-locked-status" className="badge bad">{t('Running')}</span>
           : isDirty
-            ? <span id="badge-unsaved-status" className="badge warn">Not saved</span>
-            : <span id="badge-saved-status" className="badge">Saved</span>}
-        <button id="btn-discard-profile" type="button" className="btn quiet" onClick={discard} disabled={isLocked || !isDirty} title="Go back to the saved version">Discard</button>
-        <button id="btn-save-profile" type="button" className={`btn ${isDirty && isTarget ? 'primary' : ''}`} onClick={save} disabled={isLocked || !isDirty} title="Save (Ctrl+S)">Save</button>
+            ? <span id="badge-unsaved-status" className="badge warn">{t('Not saved')}</span>
+            : <span id="badge-saved-status" className="badge">{t('Saved')}</span>}
+        <button id="btn-discard-profile" type="button" className="btn quiet" onClick={discard} disabled={isLocked || !isDirty} title={t('Go back to the saved version')}>{t('Discard')}</button>
+        <button id="btn-save-profile" type="button" className={`btn ${isDirty && isTarget ? 'primary' : ''}`} onClick={save} disabled={isLocked || !isDirty} title={t('Save (Ctrl+S)')}>{t('Save')}</button>
         {isTarget
           ? <span id="badge-armed-target" hidden />
-          : <button id="btn-use-as-target" type="button" className="btn primary" onClick={saveAndUse} title="Save this macro and make it the one that Start runs">Use this macro</button>}
-        <button id="btn-create-profile" type="button" className="btn icon" onClick={async () => { if (await confirmLosingEdits()) onCreateProfile(); }} aria-label="New macro" title="New macro"><Plus size={15} /></button>
-        <Menu id="btn-macro-menu" label="More actions">
-          <button id="btn-duplicate-current-profile" type="button" onClick={async () => { if (await confirmLosingEdits()) onDuplicateProfile(draft.id); }}><Copy size={14} /> Duplicate</button>
-          <button id="btn-export-profile-json" type="button" onClick={() => onExportProfile(draftRef.current)}><Download size={14} /> Save to a file</button>
-          <button id="btn-import-profile-json" type="button" onClick={() => importRef.current.click()}><Upload size={14} /> Add from a file</button>
+          : <button id="btn-use-as-target" type="button" className="btn primary" onClick={saveAndUse} title={t('Save this macro and make it the one that Start runs')}>{t('Use this macro')}</button>}
+        <button id="btn-create-profile" type="button" className="btn icon" onClick={async () => { if (await confirmLosingEdits()) onCreateProfile(); }} aria-label={t('New macro')} title={t('New macro')}><Plus size={15} /></button>
+        <Menu id="btn-macro-menu" label={t('More actions')}>
+          <button id="btn-duplicate-current-profile" type="button" onClick={async () => { if (await confirmLosingEdits()) onDuplicateProfile(draft.id); }}><Copy size={14} /> {t('Duplicate')}</button>
+          <button id="btn-export-profile-json" type="button" onClick={() => onExportProfile(draftRef.current)}><Download size={14} /> {t('Save to a file')}</button>
+          <button id="btn-import-profile-json" type="button" onClick={() => importRef.current.click()}><Upload size={14} /> {t('Add from a file')}</button>
           <hr />
-          <button id="btn-delete-current-profile" type="button" className="danger" onClick={remove} disabled={profiles.length <= 1 || isLocked}><Trash2 size={14} /> Delete</button>
+          <button id="btn-delete-current-profile" type="button" className="danger" onClick={remove} disabled={profiles.length <= 1 || isLocked}><Trash2 size={14} /> {t('Delete')}</button>
         </Menu>
         <input ref={importRef} type="file" accept=".json,application/json" hidden onChange={importFile} />
       </div>
 
-      {isLocked && <div className="notice error"><Lock size={14} /> <span>This macro is running. Stop it to make changes.</span></div>}
+      {isLocked && <div className="notice error"><Lock size={14} /> <span>{t('This macro is running. Stop it to make changes.')}</span></div>}
 
       <fieldset className="panel props" disabled={isLocked}>
         <label className="field" style={{ flex: '1 1 150px' }}>
-          <span>Name</span>
+          <span>{t('Name')}</span>
           <input id="input-profile-name" type="text" maxLength={60} value={draft.name} onChange={(e) => edit({ name: e.target.value }, 'name')} />
         </label>
         <div className="field">
-          <span>Repeat</span>
+          <span>{t('Repeat')}</span>
           <div className="field-inline">
-            <Segmented id="select-loop-mode" label="Repeat" value={draft.loopMode} options={LOOP_OPTIONS} onChange={(loopMode) => edit({ loopMode })} />
+            <Segmented id="select-loop-mode" label={t('Repeat')} value={draft.loopMode} options={LOOP_OPTIONS.map(([mode, label]) => [mode, t(label)])} onChange={(loopMode) => edit({ loopMode })} />
             {draft.loopMode === 'count' && (
-              <NumberField id="input-target-loops" min={1} max={MAX_LOOPS} value={draft.targetLoops} onCommit={(targetLoops) => edit({ targetLoops }, 'loops')} style={{ width: 66 }} aria-label="How many times" title="How many times" />
+              <NumberField id="input-target-loops" min={1} max={MAX_LOOPS} value={draft.targetLoops} onCommit={(targetLoops) => edit({ targetLoops }, 'loops')} style={{ width: 66 }} aria-label={t('How many times')} title={t('How many times')} />
             )}
           </div>
         </div>
         <label className="field">
-          <span>Rest 1 to 3 s after</span>
+          <span>{t('Rest 1 to 3 s after')}</span>
           <span className="field-inline">
-            <NumberField id="input-micro-pause" min={0} max={MAX_REST_INTERVAL} value={draft.microPauseInterval} onCommit={(microPauseInterval) => edit({ microPauseInterval }, 'rest')} style={{ width: 58 }} title="0 = never" /> loops
+            <NumberField id="input-micro-pause" min={0} max={MAX_REST_INTERVAL} value={draft.microPauseInterval} onCommit={(microPauseInterval) => edit({ microPauseInterval }, 'rest')} style={{ width: 58 }} title={t('0 = never')} /> {t('loops')}
           </span>
         </label>
       </fieldset>
@@ -546,22 +549,22 @@ export function MacroEditor({
           {notices.slice(0, MAX_PROBLEMS_SHOWN).map((n) => (
             <div key={n.text} className={`notice ${n.type}`}><AlertTriangle size={14} /> <span>{n.text}</span></div>
           ))}
-          {notices.length > MAX_PROBLEMS_SHOWN && <span className="small muted">and {notices.length - MAX_PROBLEMS_SHOWN} more</span>}
+          {notices.length > MAX_PROBLEMS_SHOWN && <span className="small muted">{t('and {0} more', notices.length - MAX_PROBLEMS_SHOWN)}</span>}
         </div>
       )}
 
       <section className="panel steps">
         <fieldset className="steps-tools" disabled={isLocked}>
           <button id="btn-record-keystrokes" type="button" className="btn primary" onClick={startRecording} disabled={recorder === 'recording'}>
-            <i className="rec-dot" style={{ animation: 'none', background: 'currentColor' }} /> Record keys
+            <i className="rec-dot" style={{ animation: 'none', background: 'currentColor' }} /> {t('Record keys')}
           </button>
-          <button id="btn-text-to-steps" type="button" className="btn" onClick={() => setShowTextPanel((v) => !v)} disabled={recorder === 'recording'} title="Turn text into key presses"><Type size={13} /> Type text</button>
-          <button id="btn-add-step-tap" type="button" className="btn" onClick={() => addStep('TAP')} title="Add one key press"><Plus size={13} /> Key</button>
-          <button id="btn-add-step-delay" type="button" className="btn" onClick={() => addStep('DELAY')} title="Add a wait"><Plus size={13} /> Wait</button>
+          <button id="btn-text-to-steps" type="button" className="btn" onClick={() => setShowTextPanel((v) => !v)} disabled={recorder === 'recording'} title={t('Turn text into key presses')}><Type size={13} /> {t('Type text')}</button>
+          <button id="btn-add-step-tap" type="button" className="btn" onClick={() => addStep('TAP')} title={t('Add one key press')}><Plus size={13} /> {t('Key')}</button>
+          <button id="btn-add-step-delay" type="button" className="btn" onClick={() => addStep('DELAY')} title={t('Add a wait')}><Plus size={13} /> {t('Wait')}</button>
           <span className="spacer" />
-          <button id="btn-undo" type="button" className="btn quiet icon" onClick={undo} disabled={!canUndo} title="Undo (Ctrl+Z)" aria-label="Undo"><Undo2 size={15} /></button>
-          <button id="btn-redo" type="button" className="btn quiet icon" onClick={redo} disabled={!canRedo} title="Redo (Ctrl+Y)" aria-label="Redo"><Redo2 size={15} /></button>
-          <button id="btn-clear-steps" type="button" className="btn quiet icon" onClick={() => editSteps(() => [])} disabled={draft.steps.length === 0} title="Remove all steps (can be undone)" aria-label="Remove all steps"><Eraser size={15} /></button>
+          <button id="btn-undo" type="button" className="btn quiet icon" onClick={undo} disabled={!canUndo} title={t('Undo (Ctrl+Z)')} aria-label={t('Undo')}><Undo2 size={15} /></button>
+          <button id="btn-redo" type="button" className="btn quiet icon" onClick={redo} disabled={!canRedo} title={t('Redo (Ctrl+Y)')} aria-label={t('Redo')}><Redo2 size={15} /></button>
+          <button id="btn-clear-steps" type="button" className="btn quiet icon" onClick={() => editSteps(() => [])} disabled={draft.steps.length === 0} title={t('Remove all steps (can be undone)')} aria-label={t('Remove all steps')}><Eraser size={15} /></button>
         </fieldset>
 
         {recorder !== 'off' && !isLocked && (
@@ -584,10 +587,10 @@ export function MacroEditor({
 
         <div ref={listRef} className={`step-list ${isLocked ? 'locked' : ''}`} inert={isLocked}>
           <div className="step-grid step-header">
-            <span /><span>Action</span><span>Key</span><span>Time, ms</span><span>± ms</span><span>Note</span><span />
+            <span /><span>{t('Action')}</span><span>{t('Key')}</span><span>{t('Time, ms')}</span><span>{t('± ms')}</span><span>{t('Note')}</span><span />
           </div>
           {draft.steps.length === 0 ? (
-            <div className="step-list-empty"><strong>No steps yet</strong>Record your keys, or add them one at a time.</div>
+            <div className="step-list-empty"><strong>{t('No steps yet')}</strong>{t('Record your keys, or add them one at a time.')}</div>
           ) : draft.steps.map((step, index) => (
             <StepRow
               key={step.id}
@@ -610,9 +613,9 @@ export function MacroEditor({
           ))}
         </div>
         <div className="steps-foot num">
-          <span id="step-count">Steps: {draft.steps.length}</span>
-          <span id="macro-loop-time" title="Estimated">{draft.steps.length ? `One loop: about ${formatDuration(estimateLoopMs(draft))}` : ''}</span>
-          <span id="macro-size" className={problems.bytes < limits.rx ? '' : 'over'} style={{ marginLeft: 'auto' }} title="Space this macro uses on the board">{problems.bytes} of {limits.rx} bytes</span>
+          <span id="step-count">{t('Steps:')} {draft.steps.length}</span>
+          <span id="macro-loop-time" title={t('Estimated')}>{draft.steps.length ? t('One loop: about {0}', formatDuration(estimateLoopMs(draft))) : ''}</span>
+          <span id="macro-size" className={problems.bytes < limits.rx ? '' : 'over'} style={{ marginLeft: 'auto' }} title={t('Space this macro uses on the board')}>{problems.bytes} {t('of')} {limits.rx} {t('bytes')}</span>
         </div>
       </section>
 

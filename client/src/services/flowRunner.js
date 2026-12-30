@@ -7,8 +7,10 @@
 //  - it ends by itself after the flow's time limit
 import { resolveKey } from './keyCatalog.js';
 import { sourceOf, toQuery } from './flowModel.js';
+import { t } from './language.js';
 
 export const BUTTON_CODES = { left: 1, right: 2, middle: 4 };
+const CLICK_TEXTS = { left: 'Click on {0} ({1}, {2})', right: 'Click (right) on {0} ({1}, {2})', middle: 'Click (middle) on {0} ({1}, {2})' };
 
 const POLL_MS = 250;         // between two looks while waiting for a picture
 const FRONT_POLL_MS = 200;   // between two looks at which window is in front
@@ -78,7 +80,7 @@ export class FlowRunner {
   }
 
   // --- From outside ---
-  stop(message = 'Stopped.', isError = false) {
+  stop(message = t('Stopped.'), isError = false) {
     if (!this.end) this.end = new FlowEnd(message, isError);
   }
   pause() { this.isPaused = true; }
@@ -96,7 +98,7 @@ export class FlowRunner {
         this.set({ round });
         await this.atLeast(MIN_ROUND_MS, () => this.runList(flow.blocks));
       }
-      result = { ok: true, text: 'Finished.' };
+      result = { ok: true, text: t('Finished.') };
     } catch (err) {
       if (!(err instanceof FlowEnd)) console.error('[Flow]', err);
       result = { ok: !(err instanceof FlowEnd) ? false : !err.isError, text: err.message };
@@ -120,7 +122,7 @@ export class FlowRunner {
   check() {
     if (this.end) throw this.end;
     if (this.now() - this.startedAt > this.flow.maxMinutes * 60000) {
-      throw new FlowEnd(`Stopped: the time limit of ${this.flow.maxMinutes} min is over.`, false);
+      throw new FlowEnd(t('Stopped: the time limit of {0} min is over.', this.flow.maxMinutes), false);
     }
   }
 
@@ -230,8 +232,8 @@ export class FlowRunner {
       if (result.met || waited >= block.waitMs) break;
       await this.nap(Math.min(POLL_MS, block.waitMs - waited));
     }
-    const scores = result.scores.map((s, i) => `picture ${i + 1}: ${percent(s)}`).join(', ');
-    this.log(`${result.met ? 'Yes' : 'No'} (${scores})`, result.met ? 'yes' : 'no');
+    const scores = result.scores.map((s, i) => t('picture {0}: {1}', i + 1, percent(s))).join(', ');
+    this.log(result.met ? t('Yes ({0})', scores) : t('No ({0})', scores), result.met ? 'yes' : 'no');
     if (result.met && result.spot) this.found.set(block.id, result.spot);
     else this.found.delete(block.id);
     await this.runList(result.met ? block.then : block.else);
@@ -244,12 +246,12 @@ export class FlowRunner {
 
   async doWAIT(block) {
     const ms = Math.max(0, Math.round(block.ms + (this.random() * 2 - 1) * block.jitter));
-    this.log(`Wait ${ms} ms`);
+    this.log(t('Wait {0} ms', ms));
     await this.rest(ms);
   }
 
   async doSTOP() {
-    throw new FlowEnd('Stopped by the Stop block.', false);
+    throw new FlowEnd(t('Stopped by the Stop block.'), false);
   }
 
   async key(code, isDown) {
@@ -260,7 +262,7 @@ export class FlowRunner {
 
   async doKEY(block) {
     const { code, label } = resolveKey(block.key);
-    this.log({ TAP: `Press ${label}`, DOWN: `Hold ${label}`, UP: `Release ${label}` }[block.action]);
+    this.log({ TAP: t('Press {0}', label), DOWN: t('Hold {0}', label), UP: t('Release {0}', label) }[block.action]);
     if (block.action !== 'UP') await this.key(code, true);
     if (block.action === 'TAP') await this.rest(block.duration);
     if (block.action !== 'DOWN') await this.key(code, false);
@@ -268,8 +270,8 @@ export class FlowRunner {
 
   async doMACRO(block) {
     const macro = this.profiles.find((p) => p.id === block.macroId);
-    if (!macro) throw new FlowEnd('The macro of this flow was deleted.');
-    this.log(`Run macro "${macro.name}"${block.loops > 1 ? `, ${block.loops} times` : ''}`);
+    if (!macro) throw new FlowEnd(t('The macro of this flow was deleted.'));
+    this.log(block.loops > 1 ? t('Run macro "{0}", {1} times', macro.name, block.loops) : t('Run macro "{0}"', macro.name));
     for (let loop = 0; loop < block.loops; loop++) {
       for (const step of macro.steps) {
         await this.gate();
@@ -286,7 +288,7 @@ export class FlowRunner {
   }
 
   async doSCROLL(block) {
-    this.log(`Scroll ${block.amount > 0 ? 'up' : 'down'} ${Math.abs(block.amount)}`);
+    this.log(block.amount > 0 ? t('Scroll up {0}', block.amount) : t('Scroll down {0}', -block.amount));
     const step = Math.sign(block.amount);
     for (let i = 0; i < Math.abs(block.amount); i++) {
       await this.gate();
@@ -297,7 +299,7 @@ export class FlowRunner {
 
   async doMOVE(block) {
     const { x, y, name } = await this.reach(block);
-    this.log(`Move the mouse to ${name} (${x}, ${y})`);
+    this.log(t('Move the mouse to {0} ({1}, {2})', name, x, y));
   }
 
   async doCLICK(block) {
@@ -310,7 +312,7 @@ export class FlowRunner {
       await this.nap(CLICK_MS);
       await this.letGo(code);
     }
-    this.log(`${block.double ? 'Double-click' : 'Click'}${block.button === 'left' ? '' : ` (${block.button})`} on ${name} (${x}, ${y})`);
+    this.log(t(block.double ? 'Double-click on {0} ({1}, {2})' : CLICK_TEXTS[block.button], name, x, y));
   }
 
   async doDRAG(block) {
@@ -324,9 +326,9 @@ export class FlowRunner {
     await this.nap(CLICK_MS);
     await this.moveTo(end.x, end.y);
     await this.nap(CLICK_MS);
-    if (this.released !== releasedBefore) throw new SkipRest('The drag was interrupted. The rest of this part is skipped.');
+    if (this.released !== releasedBefore) throw new SkipRest(t('The drag was interrupted. The rest of this part is skipped.'));
     await this.letGo(code);
-    this.log(`Drag from ${from.name} (${from.x}, ${from.y}) to (${end.x}, ${end.y})`);
+    this.log(t('Drag from {0} ({1}, {2}) to ({3}, {4})', from.name, from.x, from.y, end.x, end.y));
   }
 
   // --- Mouse ---
@@ -349,17 +351,17 @@ export class FlowRunner {
     const { place } = block;
     if (place.kind === 'here') {
       await this.gate();
-      return { ...(await this.see(() => this.eyes.cursor())), name: 'the mouse position' };
+      return { ...(await this.see(() => this.eyes.cursor())), name: t('the mouse position') };
     }
     if (place.kind === 'point') {
       await this.gate();
       const spot = this.pointInWindow(place.point);
       await this.moveTo(spot.x, spot.y);
-      return { ...spot, name: 'the fixed spot' };
+      return { ...spot, name: t('the fixed spot') };
     }
 
     const source = sourceOf(this.flow, block.id);
-    if (!source || !this.found.has(source.id)) throw new SkipRest('No picture was found before this. The rest of this part is skipped.');
+    if (!source || !this.found.has(source.id)) throw new SkipRest(t('No picture was found before this. The rest of this part is skipped.'));
     const query = toQuery(this.flow, source, { lower: LOWER_FOR_RECHECK });
     for (let attempt = 0; attempt < 3; attempt++) {
       const spot = this.found.get(source.id);
@@ -369,23 +371,23 @@ export class FlowRunner {
       await this.nap(HOVER_MS);
 
       const still = await this.look({ ...query, at: { x: spot.x, y: spot.y, reach: RECHECK_REACH } });
-      if (still.met) return { x, y, name: 'the found picture' };
+      if (still.met) return { x, y, name: t('the found picture') };
       // It may have moved, for example because a list scrolled
       const again = await this.look(toQuery(this.flow, source));
       if (!again.met || !again.spot) break;
       this.found.set(source.id, again.spot);
     }
     this.found.delete(source.id);
-    throw new SkipRest('The picture is gone, so nothing was clicked. The rest of this part is skipped.');
+    throw new SkipRest(t('The picture is gone, so nothing was clicked. The rest of this part is skipped.'));
   }
 
   async checkUnder(x, y) {
     await this.gate();
     const at = await this.see(() => this.eyes.at(x, y));
     this.check();
-    if (at?.isOutside) throw new SkipRest('That spot is outside of the window, so nothing was clicked. The rest of this part is skipped.');
+    if (at?.isOutside) throw new SkipRest(t('That spot is outside of the window, so nothing was clicked. The rest of this part is skipped.'));
     if (!at || !same(at.process, this.flow.process)) {
-      throw new SkipRest(`${at?.process ? `"${at.process}"` : 'Something else'} covers that spot, so nothing was clicked. The rest of this part is skipped.`);
+      throw new SkipRest(t('{0} covers that spot, so nothing was clicked. The rest of this part is skipped.', at?.process ? `"${at.process}"` : t('Something else')));
     }
   }
 
@@ -487,7 +489,7 @@ export class FlowRunner {
         if (!isNear) gain = Math.min(8, Math.max(0.1, moved / Math.hypot(px, py)));
       }
     }
-    throw new FlowEnd('The mouse did not get to its place. Check that the board is paired with this PC, and that nothing else moves the mouse.');
+    throw new FlowEnd(t('The mouse did not get to its place. Check that the board is paired with this PC, and that nothing else moves the mouse.'));
   }
 
   /** Waits until a push has arrived and the mouse stands still again */

@@ -1,6 +1,7 @@
 // Rules for what a macro is: cleaning up loaded data, checking it, and turning it into the
 // packet the ESP32 understands. No UI and no hardware access in here.
 import { resolveKey } from './keyCatalog.js';
+import { t } from './language.js';
 
 export const MAX_STEPS = 128;
 export const MIN_DURATION_MS = 5;
@@ -104,13 +105,13 @@ export function analyzeProfile(profile, limits = DEFAULT_LIMITS) {
   const steps = profile?.steps || [];
   const { bytes } = buildSyncPacket(profile || { steps: [] });
 
-  if (steps.length === 0) errors.push('This macro has no steps yet.');
+  if (steps.length === 0) errors.push(t('This macro has no steps yet.'));
   if (steps.length > limits.maxSteps) {
-    errors.push(`${steps.length} steps is more than the board can hold (${limits.maxSteps}).`);
+    errors.push(t('{0} steps is more than the board can hold ({1}).', steps.length, limits.maxSteps));
   }
   // The board needs one byte of its buffer for the end marker, and drops the line ending
   if (bytes - 1 > limits.rx - 1) {
-    errors.push(`This macro is ${bytes} bytes and the board accepts ${limits.rx}.${limits.fw ? '' : ' Updating the ESP32 firmware raises this limit.'}`);
+    errors.push(t('This macro is {0} bytes and the board accepts {1}.{2}', bytes, limits.rx, limits.fw ? '' : t(' Updating the ESP32 firmware raises this limit.')));
   }
 
   const held = new Map();
@@ -118,22 +119,22 @@ export function analyzeProfile(profile, limits = DEFAULT_LIMITS) {
     if (step.action === 'DELAY') return;
     const key = resolveKey(step.key);
     if (!key.code) {
-      errors.push(`Step ${i + 1} has no usable key.`);
+      errors.push(t('Step {0} has no usable key.', i + 1));
       return;
     }
     if (step.action === 'DOWN') {
-      if (held.has(key.code)) warnings.push(`Step ${i + 1} holds ${key.label} again while it is already held.`);
+      if (held.has(key.code)) warnings.push(t('Step {0} holds {1} again while it is already held.', i + 1, key.label));
       held.set(key.code, i);
     } else if (step.action === 'UP') {
-      if (!held.has(key.code)) warnings.push(`Step ${i + 1} releases ${key.label}, but nothing before it holds that key.`);
+      if (!held.has(key.code)) warnings.push(t('Step {0} releases {1}, but nothing before it holds that key.', i + 1, key.label));
       held.delete(key.code);
     } else if (held.has(key.code)) {
-      warnings.push(`Step ${i + 1} taps ${key.label} while it is held, which also lets it go.`);
+      warnings.push(t('Step {0} taps {1} while it is held, which also lets it go.', i + 1, key.label));
       held.delete(key.code);
     }
   });
   held.forEach((index, code) => {
-    warnings.push(`${resolveKey(code).label} is held at step ${index + 1} and never released.`);
+    warnings.push(t('{0} is held at step {1} and never released.', resolveKey(code).label, index + 1));
   });
 
   return { errors, warnings, bytes, ok: errors.length === 0 };

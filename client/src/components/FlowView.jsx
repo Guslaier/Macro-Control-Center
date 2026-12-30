@@ -13,6 +13,7 @@ import { KeyPicker } from './KeyPicker';
 import { NumberField } from './NumberField';
 import { Menu, Segmented } from './ui';
 import { WindowPicker } from './WindowPicker';
+import { t } from '../services/language.js';
 
 const LOOP_OPTIONS = [['once', 'Once'], ['count', 'Number of times'], ['infinite', 'Until stopped']];
 const DEFAULT_WAIT_MS = 10000;
@@ -27,8 +28,8 @@ function FlowLog({ lines, isActive }) {
   return (
     <section className="panel flow-log">
       <div className="panel-head">
-        <h2>What it did</h2>
-        {!isActive && <button type="button" className="btn quiet" onClick={() => flowControl.clearLog()}>Clear</button>}
+        <h2>{t('What it did')}</h2>
+        {!isActive && <button type="button" className="btn quiet" onClick={() => flowControl.clearLog()}>{t('Clear')}</button>}
       </div>
       <div ref={boxRef} id="flow-log" className="log-lines">
         {lines.map((l) => <div key={l.id} className={`flow-line ${l.type}`}><span className="time">{l.time}</span><span>{l.text}</span></div>)}
@@ -62,7 +63,7 @@ export function FlowView({ store, profiles, connection, state, lines, problems, 
   // --- Picking on the screen ---
   const pick = async (command, query) => {
     if (!flow.process && !isMuMu) {
-      toast('warning', 'Choose the window this flow is for first.');
+      toast('warning', t('Choose the window this flow is for first.'));
       return null;
     }
     if (isPicking) return null;
@@ -81,7 +82,7 @@ export function FlowView({ store, profiles, connection, state, lines, problems, 
 
   const add = async (type, at) => {
     if (countBlocks(flow) >= MAX_BLOCKS) {
-      toast('error', `A flow can have ${MAX_BLOCKS} blocks at most.`);
+      toast('error', t('A flow can have {0} blocks at most.', MAX_BLOCKS));
       return;
     }
     let block;
@@ -147,7 +148,7 @@ export function FlowView({ store, profiles, connection, state, lines, problems, 
         const looks = result.chosen.filter((x) => x.index === i).map((x) => x.picture);
         return looks.length ? normalizeCondition({ ...c, looks: [...looks, ...c.looks] }) : c;
       }));
-      toast('success', 'Remembered. That look counts from now on too.');
+      toast('success', t('Remembered. That look counts from now on too.'));
     },
     queryOf: null,
 
@@ -203,7 +204,7 @@ export function FlowView({ store, profiles, connection, state, lines, problems, 
   }, []);
 
   const remove = async () => {
-    if (await askConfirm({ title: 'Delete flow', message: `Delete "${flow.name}"? This cannot be undone.`, confirmLabel: 'Delete', danger: true })) store.remove(flow.id);
+    if (await askConfirm({ title: t('Delete flow'), message: t('Delete "{0}"? This cannot be undone.', flow.name), confirmLabel: t('Delete'), danger: true })) store.remove(flow.id);
   };
   const importFile = async () => {
     const input = importRef.current;
@@ -216,55 +217,55 @@ export function FlowView({ store, profiles, connection, state, lines, problems, 
   const needsFirmware = connection.isReady && !connection.limits.live;
   const notices = useMemo(() => [...(windowError ? [windowError] : []), ...problemsShown.map((p) => p.text)], [windowError, problems]);
 
-  if (!api) return <div className="page"><div className="notice"><AlertTriangle size={14} /> <span>Flows need the desktop app, because a web page cannot see other windows.</span></div></div>;
+  if (!api) return <div className="page"><div className="notice"><AlertTriangle size={14} /> <span>{t('Flows need the desktop app, because a web page cannot see other windows.')}</span></div></div>;
 
   return (
     <div className="page flow-page">
       <div className="editor-head">
-        <select id="select-flow" value={flow.id} onChange={(e) => store.select(e.target.value)} disabled={isLocked} aria-label="Flow" title="Flow">
+        <select id="select-flow" value={flow.id} onChange={(e) => store.select(e.target.value)} disabled={isLocked} aria-label={t('Flow')} title={t('Flow')}>
           {flows.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}
         </select>
-        <span className="badge">{isLocked ? 'Running' : 'Saves by itself'}</span>
-        <button id="btn-flow-undo" type="button" className="btn quiet icon" onClick={store.undo} disabled={isLocked || !store.canUndo} title="Undo (Ctrl+Z)" aria-label="Undo"><Undo2 size={15} /></button>
-        <button id="btn-flow-redo" type="button" className="btn quiet icon" onClick={store.redo} disabled={isLocked || !store.canRedo} title="Redo (Ctrl+Y)" aria-label="Redo"><Redo2 size={15} /></button>
-        <button id="btn-flow-new" type="button" className="btn icon" onClick={store.create} disabled={isLocked} aria-label="New flow" title="New flow"><Plus size={15} /></button>
-        <Menu id="btn-flow-menu" label="More actions">
-          <button type="button" onClick={store.duplicate} disabled={isLocked}><Copy size={14} /> Duplicate</button>
-          <button id="btn-flow-export" type="button" onClick={() => onExport(flow)}><Download size={14} /> Save to a file</button>
-          <button type="button" onClick={() => importRef.current.click()} disabled={isLocked}><Upload size={14} /> Add from a file</button>
+        <span className="badge">{isLocked ? t('Running') : t('Saves by itself')}</span>
+        <button id="btn-flow-undo" type="button" className="btn quiet icon" onClick={store.undo} disabled={isLocked || !store.canUndo} title={t('Undo (Ctrl+Z)')} aria-label={t('Undo')}><Undo2 size={15} /></button>
+        <button id="btn-flow-redo" type="button" className="btn quiet icon" onClick={store.redo} disabled={isLocked || !store.canRedo} title={t('Redo (Ctrl+Y)')} aria-label={t('Redo')}><Redo2 size={15} /></button>
+        <button id="btn-flow-new" type="button" className="btn icon" onClick={store.create} disabled={isLocked} aria-label={t('New flow')} title={t('New flow')}><Plus size={15} /></button>
+        <Menu id="btn-flow-menu" label={t('More actions')}>
+          <button type="button" onClick={store.duplicate} disabled={isLocked}><Copy size={14} /> {t('Duplicate')}</button>
+          <button id="btn-flow-export" type="button" onClick={() => onExport(flow)}><Download size={14} /> {t('Save to a file')}</button>
+          <button type="button" onClick={() => importRef.current.click()} disabled={isLocked}><Upload size={14} /> {t('Add from a file')}</button>
           <hr />
-          <button id="btn-flow-delete" type="button" className="danger" onClick={remove} disabled={isLocked}><Trash2 size={14} /> Delete</button>
+          <button id="btn-flow-delete" type="button" className="danger" onClick={remove} disabled={isLocked}><Trash2 size={14} /> {t('Delete')}</button>
         </Menu>
         <input ref={importRef} type="file" accept=".json,application/json" hidden onChange={importFile} />
       </div>
 
       {needsFirmware && (
-        <div id="flow-firmware" className="notice"><AlertTriangle size={14} /> <span>This board has firmware {connection.limits.fw || '2.0'}. It needs 2.2.0 to move the mouse. Until then you can build flows and try them without clicking.</span></div>
+        <div id="flow-firmware" className="notice"><AlertTriangle size={14} /> <span>{t('This board has firmware')} {connection.limits.fw || '2.0'}{t('. It needs 2.2.0 to move the mouse. Until then you can build flows and try them without clicking.')}</span></div>
       )}
 
       <fieldset className="panel props" disabled={isLocked}>
         <label className="field" style={{ flex: '1 1 130px' }}>
-          <span>Name</span>
+          <span>{t('Name')}</span>
           <input id="input-flow-name" type="text" maxLength={60} value={flow.name} onChange={(e) => edit({ name: e.target.value }, 'name')} />
         </label>
         <div className="field" style={{ flex: '1.4 1 190px', minWidth: 0 }}>
-          <span>{isMuMu ? 'Works in' : 'Works in this window only'}</span>
+          <span>{isMuMu ? t('Works in') : t('Works in this window only')}</span>
           <span className="field-inline">
             {isMuMu
-              ? <strong id="flow-in-mumu" title="The mode is chosen in Settings">The MuMu player</strong>
-              : <WindowPicker id="select-flow-window" target={{ process: flow.process }} disabled={isLocked} onChoose={(process) => edit({ process })} label="Window the flow is for" />}
+              ? <strong id="flow-in-mumu" title={t('The mode is chosen in Settings')}>{t('The MuMu player')}</strong>
+              : <WindowPicker id="select-flow-window" target={{ process: flow.process }} disabled={isLocked} onChoose={(process) => edit({ process })} label={t('Window the flow is for')} />}
           </span>
         </div>
         <div className="field">
-          <span>Repeat</span>
+          <span>{t('Repeat')}</span>
           <div className="field-inline">
-            <Segmented id="select-flow-loop" label="Repeat" value={flow.loopMode} options={LOOP_OPTIONS} onChange={(loopMode) => edit({ loopMode })} />
-            {flow.loopMode === 'count' && <NumberField min={1} max={MAX_LOOPS} value={flow.targetLoops} onCommit={(targetLoops) => edit({ targetLoops }, 'loops')} style={{ width: 62 }} aria-label="How many times" />}
+            <Segmented id="select-flow-loop" label={t('Repeat')} value={flow.loopMode} options={LOOP_OPTIONS.map(([mode, label]) => [mode, t(label)])} onChange={(loopMode) => edit({ loopMode })} />
+            {flow.loopMode === 'count' && <NumberField min={1} max={MAX_LOOPS} value={flow.targetLoops} onCommit={(targetLoops) => edit({ targetLoops }, 'loops')} style={{ width: 62 }} aria-label={t('How many times')} />}
           </div>
         </div>
         <label className="field">
-          <span>Always stops after</span>
-          <span className="field-inline"><NumberField id="input-flow-minutes" min={1} max={MAX_MINUTES} value={flow.maxMinutes} onCommit={(maxMinutes) => edit({ maxMinutes }, 'minutes')} style={{ width: 58 }} /> min</span>
+          <span>{t('Always stops after')}</span>
+          <span className="field-inline"><NumberField id="input-flow-minutes" min={1} max={MAX_MINUTES} value={flow.maxMinutes} onCommit={(maxMinutes) => edit({ maxMinutes }, 'minutes')} style={{ width: 58 }} /> {t('min')}</span>
         </label>
       </fieldset>
 
@@ -275,8 +276,8 @@ export function FlowView({ store, profiles, connection, state, lines, problems, 
       <section className="panel flow-list" inert={isLocked || isPicking}>
         {flow.blocks.length === 0 && (
           <div className="step-list-empty">
-            <strong>No blocks yet</strong>
-            {flow.process || isMuMu ? 'Start with "Wait for a picture" or "If a picture is there", then say what to do.' : 'Choose the window above first. Then add a picture to look for and what to do.'}
+            <strong>{t('No blocks yet')}</strong>
+            {flow.process || isMuMu ? t('Start with "Wait for a picture" or "If a picture is there", then say what to do.') : t('Choose the window above first. Then add a picture to look for and what to do.')}
           </div>
         )}
         <FlowList blocks={flow.blocks} parentId={null} branch="blocks" ctx={ctx} />

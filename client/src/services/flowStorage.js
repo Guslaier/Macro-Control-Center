@@ -1,6 +1,7 @@
 import { storage } from './storage.js';
 import { newId } from './macroModel.js';
 import { macrosOf, normalizeFlow, picturesOf, walk } from './flowModel.js';
+import { t } from './language.js';
 
 const STORAGE_KEY = 'macro_control_flows_v1';
 const ACTIVE_KEY = 'macro_control_active_flow_v1';
@@ -37,7 +38,7 @@ export const flowStorage = {
   getActiveId: () => storage.getItem(ACTIVE_KEY),
   setActiveId: (id) => storage.setItem(ACTIVE_KEY, id),
 
-  create: (flows, fields = {}) => normalizeFlow({ ...fields, id: newId('flow'), name: uniqueName(fields.name || 'New flow', flows) }),
+  create: (flows, fields = {}) => normalizeFlow({ ...fields, id: newId('flow'), name: uniqueName(fields.name || t('New flow'), flows) }),
 
   /** What goes into a file next to the macros: the flows, and the pictures they use */
   async pack(flows) {

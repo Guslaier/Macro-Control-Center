@@ -1,5 +1,6 @@
 import { storage } from './storage.js';
 import { newId, normalizeProfile } from './macroModel.js';
+import { t } from './language.js';
 
 const STORAGE_KEY = 'macro_control_center_profiles_v2';
 const ACTIVE_PROFILE_KEY = 'macro_control_center_active_id_v2';
@@ -79,7 +80,7 @@ export const profileStorage = {
     const profiles = this.getProfiles();
     const source = profiles.find((p) => p.id === id);
     if (!source) return null;
-    const copy = normalizeProfile({ ...source, id: newId('prof'), name: uniqueName(`${source.name} (Copy)`, profiles) });
+    const copy = normalizeProfile({ ...source, id: newId('prof'), name: uniqueName(t('{0} (Copy)', source.name), profiles) });
     this.saveProfiles([...profiles, copy]);
     return copy;
   },
@@ -116,14 +117,14 @@ export const profileStorage = {
     try {
       parsed = JSON.parse(String(jsonString).replace(/^\uFEFF/, ''));
     } catch (e) {
-      throw new Error('This file is not valid JSON.');
+      throw new Error(t('This file is not valid JSON.'));
     }
     const incoming = parsed?.type === BACKUP_TYPE ? parsed.profiles : [parsed];
     const valid = (Array.isArray(incoming) ? incoming : [])
       .filter((p) => p && typeof p === 'object' && typeof p.name === 'string' && Array.isArray(p.steps));
     if (valid.length === 0) {
       if (Array.isArray(parsed?.flows) && parsed.flows.length > 0) return []; // a file with only flows
-      throw new Error('No macros found in this file.');
+      throw new Error(t('No macros found in this file.'));
     }
 
     const profiles = this.getProfiles();

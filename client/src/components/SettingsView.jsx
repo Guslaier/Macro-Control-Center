@@ -13,6 +13,7 @@ import { UI_SCALES, setUiScale, useUiScale } from '../services/uiScale.js';
 import { NumberField } from './NumberField';
 import { FileButton, Segmented, Switch } from './ui';
 import { WindowPicker } from './WindowPicker';
+import { LANGUAGES, setLanguage, t, useLanguage } from '../services/language.js';
 
 const CUSTOM_PORT = '__custom__';
 const HOTKEY_HELP = {
@@ -36,7 +37,7 @@ function ModeSettings({ mode, isRunning, onChange }) {
   const choose = async (id) => {
     if (id === mode || isBusy) return;
     if (isRunning) {
-      toast('warning', 'Stop what is running before changing this.');
+      toast('warning', t('Stop what is running before changing this.'));
       return;
     }
     setIsBusy(true);
@@ -44,12 +45,12 @@ function ModeSettings({ mode, isRunning, onChange }) {
     setIsBusy(false);
   };
   return (
-    <section className="panel macro-list" id="mode-list" role="radiogroup" aria-label="What presses the keys">
+    <section className="panel macro-list" id="mode-list" role="radiogroup" aria-label={t('What presses the keys')}>
       {INPUT_MODES.map((m) => (
         <div key={m.id} className={`macro-row mode-row ${m.id === mode ? 'selected' : ''}`}>
           <button id={`mode-${m.id}`} type="button" role="radio" aria-checked={m.id === mode} className="macro-pick" onClick={() => choose(m.id)}>
             <i className="macro-dot" />
-            <span className="mode-text"><strong>{m.name}</strong><span>{m.help}</span></span>
+            <span className="mode-text"><strong>{t(m.name)}</strong><span>{t(m.help)}</span></span>
           </button>
         </div>
       ))}
@@ -58,8 +59,8 @@ function ModeSettings({ mode, isRunning, onChange }) {
 }
 
 const ReleaseRow = ({ connection }) => (
-  <Row title="A key seems stuck" help="Lets go of every key and button that is still held.">
-    <button id="btn-unstick" type="button" className="btn" disabled={!connection.isReady} onClick={() => serialManager.unstickKeys()}>Release all keys</button>
+  <Row title={t('A key seems stuck')} help={t('Lets go of every key and button that is still held.')}>
+    <button id="btn-unstick" type="button" className="btn" disabled={!connection.isReady} onClick={() => serialManager.unstickKeys()}>{t('Release all keys')}</button>
   </Row>
 );
 
@@ -70,8 +71,8 @@ function BackgroundSettings({ connection, isRunning }) {
     setTrying(kind);
     try {
       const works = await tryWindow(process, kind);
-      if (works) toast('success', `${process} reacted to the ${kind}. This mode should work with it.`);
-      else if (works === false) toast('warning', `Nothing changed in ${process}. If you saw nothing either, it does not accept this mode. Use the board or "This PC" for it.`);
+      if (works) toast('success', t('{0} reacted to the {1}. This mode should work with it.', process, t(kind)));
+      else if (works === false) toast('warning', t('Nothing changed in {0}. If you saw nothing either, it does not accept this mode. Use the board or "This PC" for it.', process));
     } catch (err) {
       toast('error', err.message);
     }
@@ -80,12 +81,12 @@ function BackgroundSettings({ connection, isRunning }) {
   const isLocked = isRunning || trying !== '' || !connection.isReady;
   return (
     <section className="panel">
-      <Row title="Window for macros" help="Other windows may cover it, but it must not be minimized. A flow has its own window, chosen on the Flow page." wide>
+      <Row title={t('Window for macros')} help={t('Other windows may cover it, but it must not be minimized. A flow has its own window, chosen on the Flow page.')} wide>
         <WindowPicker id="select-window-target" target={{ process }} disabled={isLocked} onChoose={(p) => serialManager.setWindowTarget(p)} />
       </Row>
-      <Row title="Does this program accept it?" help="Click: choose a spot where a click shows something. Key: types the letter a.">
-        <button id="btn-try-click" type="button" className="btn" disabled={isLocked || !process} onClick={() => tryOut('click')}>{trying === 'click' ? 'Trying' : 'Try a click'}</button>
-        <button id="btn-try-key" type="button" className="btn" disabled={isLocked || !process} onClick={() => tryOut('key')}>{trying === 'key' ? 'Trying' : 'Try a key'}</button>
+      <Row title={t('Does this program accept it?')} help={t('Click: choose a spot where a click shows something. Key: types the letter a.')}>
+        <button id="btn-try-click" type="button" className="btn" disabled={isLocked || !process} onClick={() => tryOut('click')}>{trying === 'click' ? t('Trying') : t('Try a click')}</button>
+        <button id="btn-try-key" type="button" className="btn" disabled={isLocked || !process} onClick={() => tryOut('key')}>{trying === 'key' ? t('Trying') : t('Try a key')}</button>
       </Row>
       <ReleaseRow connection={connection} />
     </section>
@@ -107,22 +108,22 @@ function MuMuSettings({ connection, isRunning }) {
   };
 
   const player = state?.current;
-  const [title, help] = !state ? ['Looking for MuMu', '']
-    : !state.isInstalled ? ['MuMu is not installed', 'Install the MuMu player, then look again.']
-      : player?.isRunning ? ['MuMu is open', 'It may be covered or minimized while a macro or flow works in it.']
-        : ['MuMu is not open', 'Start the MuMu player, then look again.'];
+  const [title, help] = !state ? [t('Looking for MuMu'), '']
+    : !state.isInstalled ? [t('MuMu is not installed'), t('Install the MuMu player, then look again.')]
+      : player?.isRunning ? [t('MuMu is open'), t('It may be covered or minimized while a macro or flow works in it.')]
+        : [t('MuMu is not open'), t('Start the MuMu player, then look again.')];
   return (
     <section className="panel">
       <Row title={title} help={help} wide={state?.players.length > 1}>
         {state?.players.length > 1 && (
-          <select id="select-mumu-player" value={player?.index ?? ''} disabled={isRunning} aria-label="MuMu player" onChange={(e) => choose(e.target.value)}>
-            {state.players.map((p) => <option key={p.index} value={p.index}>{p.name}{p.isRunning ? '' : ' (not open)'}</option>)}
+          <select id="select-mumu-player" value={player?.index ?? ''} disabled={isRunning} aria-label={t('MuMu player')} onChange={(e) => choose(e.target.value)}>
+            {state.players.map((p) => <option key={p.index} value={p.index}>{p.name}{p.isRunning ? '' : ` ${t('(not open)')}`}</option>)}
           </select>
         )}
-        <span id="mumu-state" className={`badge ${player?.isRunning ? 'good' : ''}`}>{player?.isRunning ? 'Open' : 'Not open'}</span>
-        <button id="btn-find-mumu" type="button" className="btn icon" onClick={look} disabled={isLooking} aria-label="Look for MuMu again" title="Look for MuMu again"><RefreshCw size={14} className={isLooking ? 'spin' : ''} /></button>
+        <span id="mumu-state" className={`badge ${player?.isRunning ? 'good' : ''}`}>{player?.isRunning ? t('Open') : t('Not open')}</span>
+        <button id="btn-find-mumu" type="button" className="btn icon" onClick={look} disabled={isLooking} aria-label={t('Look for MuMu again')} title={t('Look for MuMu again')}><RefreshCw size={14} className={isLooking ? 'spin' : ''} /></button>
       </Row>
-      <Row title="Pictures and clicks" help="Capture the pictures of a flow while this mode is on, because they have to come from MuMu itself. A click is a tap, scrolling is a swipe, and Esc is the back button. There is no right click." />
+      <Row title={t('Pictures and clicks')} help={t('Capture the pictures of a flow while this mode is on, because they have to come from MuMu itself. A click is a tap, scrolling is a swipe, and Esc is the back button. There is no right click.')} />
       <ReleaseRow connection={connection} />
     </section>
   );
@@ -157,40 +158,40 @@ function BoardSettings({ connection, telemetry, onConnect, onDisconnect }) {
     setIsConnecting(false);
   };
 
-  const status = connection.isReady ? `Connected on ${port}`
-    : connection.isConnected ? 'The board is starting'
-      : connection.isReconnecting ? `Looking for ${port || 'the board'}` : 'Not connected';
+  const status = connection.isReady ? t('Connected on {0}', port)
+    : connection.isConnected ? t('The board is starting')
+      : connection.isReconnecting ? t('Looking for {0}', port || t('the board')) : t('Not connected');
 
   return (
     <section className="panel">
-      <Row title={status} help={connection.isReady ? <>Firmware <span id="firmware-version">{connection.limits.fw || 'Original (update available)'}</span>. Holds up to {connection.limits.maxSteps} steps or {connection.limits.rx} bytes.</> : 'It connects by itself when you plug in the USB cable.'}>
+      <Row title={status} help={connection.isReady ? <>{t('Firmware')} <span id="firmware-version">{connection.limits.fw || t('Original (update available)')}</span>{t('. Holds up to')} {connection.limits.maxSteps} {t('steps or')} {connection.limits.rx} {t('bytes.')}</> : t('It connects by itself when you plug in the USB cable.')}>
         {connection.isConnected
-          ? <button id="btn-disconnect-usb-hardware" type="button" className="btn" onClick={onDisconnect}>Disconnect</button>
-          : <button id="btn-connect-usb-hardware" type="button" className="btn primary" onClick={connect} disabled={isConnecting || !port}>{isConnecting ? 'Connecting' : 'Connect'}</button>}
+          ? <button id="btn-disconnect-usb-hardware" type="button" className="btn" onClick={onDisconnect}>{t('Disconnect')}</button>
+          : <button id="btn-connect-usb-hardware" type="button" className="btn primary" onClick={connect} disabled={isConnecting || !port}>{isConnecting ? t('Connecting') : t('Connect')}</button>}
       </Row>
-      <Row title="USB port" help={details ? details.badge : 'Usually found automatically.'} wide>
+      <Row title={t('USB port')} help={details ? details.badge : t('Usually found automatically.')} wide>
         {isCustom && (
-          <input type="text" placeholder="COM8" value={customPort} autoFocus aria-label="Port name" onChange={(e) => {
+          <input type="text" placeholder="COM8" value={customPort} autoFocus aria-label={t('Port name')} onChange={(e) => {
             const name = e.target.value.trim().toUpperCase();
             setCustomPort(name);
             choosePort(name);
           }} />
         )}
-        <select id="select-system-com-port" value={isCustom ? CUSTOM_PORT : port} aria-label="USB port" onChange={(e) => {
+        <select id="select-system-com-port" value={isCustom ? CUSTOM_PORT : port} aria-label={t('USB port')} onChange={(e) => {
           setIsCustom(e.target.value === CUSTOM_PORT);
           if (e.target.value !== CUSTOM_PORT) choosePort(e.target.value);
         }}>
-          {!isCustom && !details && <option value={port}>{port ? `${port} (not plugged in)` : 'Choose a port'}</option>}
+          {!isCustom && !details && <option value={port}>{port ? t('{0} (not plugged in)', port) : t('Choose a port')}</option>}
           {ports.map((p) => <option key={p.name} value={p.name}>{p.friendlyName?.includes(p.name) ? p.friendlyName : `${p.friendlyName} (${p.name})`}{p.isRecommended ? ', ESP32' : ''}</option>)}
-          <option value={CUSTOM_PORT}>Type a port name</option>
+          <option value={CUSTOM_PORT}>{t('Type a port name')}</option>
         </select>
-        <button id="btn-scan-ports" type="button" className="btn icon" onClick={scan} disabled={isScanning} aria-label="Look for ports again" title="Look for ports again"><RefreshCw size={14} className={isScanning ? 'spin' : ''} /></button>
+        <button id="btn-scan-ports" type="button" className="btn icon" onClick={scan} disabled={isScanning} aria-label={t('Look for ports again')} title={t('Look for ports again')}><RefreshCw size={14} className={isScanning ? 'spin' : ''} /></button>
       </Row>
       {suggested && suggested.name !== port && !isCustom && (
-        <div className="notice"><span>{suggested.name} looks like the ESP32.</span><button type="button" className="btn" onClick={() => choosePort(suggested.name)}>Use {suggested.name}</button></div>
+        <div className="notice"><span>{suggested.name} {t('looks like the ESP32.')}</span><button type="button" className="btn" onClick={() => choosePort(suggested.name)}>{t('Use')} {suggested.name}</button></div>
       )}
-      <Row title="Bluetooth" help='The board appears as "Logitech MX Keys Wireless" in the Bluetooth settings of the PC that gets the keys.'>
-        <span className={`badge ${connection.isReady && telemetry.ble ? 'good' : ''}`}>{connection.isReady && telemetry.ble ? 'Paired' : 'Not paired'}</span>
+      <Row title="Bluetooth" help={t('The board appears as "Logitech MX Keys Wireless" in the Bluetooth settings of the PC that gets the keys.')}>
+        <span className={`badge ${connection.isReady && telemetry.ble ? 'good' : ''}`}>{connection.isReady && telemetry.ble ? t('Paired') : t('Not paired')}</span>
       </Row>
       <ReleaseRow connection={connection} />
     </section>
@@ -210,8 +211,8 @@ function HotkeySettings({ isRunning }) {
   const save = async (changes) => {
     const refused = await shortcutSettings.setShortcuts(changes);
     const names = Object.keys(changes).filter((name) => refused.includes(name));
-    if (names.length) toast('error', `Windows refused ${names.map((n) => changes[n]).join(', ')}. Another program is probably using it.`);
-    else toast('success', 'Hotkeys saved.');
+    if (names.length) toast('error', t('Windows refused {0}. Another program is probably using it.', names.map((n) => changes[n]).join(', ')));
+    else toast('success', t('Hotkeys saved.'));
   };
 
   // Set a hotkey by pressing it
@@ -228,7 +229,7 @@ function HotkeySettings({ isRunning }) {
         return;
       }
       const shortcut = shortcutFromEvent(e);
-      const problem = shortcut ? shortcutProblem(listeningFor, shortcut, shortcutSettings.getShortcuts()) : 'That key cannot be a hotkey.';
+      const problem = shortcut ? shortcutProblem(listeningFor, shortcut, shortcutSettings.getShortcuts()) : t('That key cannot be a hotkey.');
       if (problem) {
         toast('warning', problem);
         return; // keep listening for another key
@@ -248,24 +249,24 @@ function HotkeySettings({ isRunning }) {
   }, [listeningFor]);
 
   const toggle = (action) => {
-    if (isRunning) toast('warning', 'Stop the macro before changing hotkeys.');
+    if (isRunning) toast('warning', t('Stop the macro before changing hotkeys.'));
     else setListeningFor(listeningFor === action ? null : action);
   };
 
   return (
     <section className="panel">
       {Object.entries(SHORTCUT_LABELS).map(([action, label]) => (
-        <Row key={action} title={label} help={listeningFor === action ? 'Press the new key now. Esc cancels.' : HOTKEY_HELP[action]}>
-          <button id={`btn-hotkey-${action}`} type="button" className={`btn hotkey ${listeningFor === action ? 'listening' : ''}`} onClick={() => toggle(action)} title="Click to change">
-            {listeningFor === action ? 'Press a key' : shortcuts[action]}
+        <Row key={action} title={t(label)} help={listeningFor === action ? t('Press the new key now. Esc cancels.') : t(HOTKEY_HELP[action])}>
+          <button id={`btn-hotkey-${action}`} type="button" className={`btn hotkey ${listeningFor === action ? 'listening' : ''}`} onClick={() => toggle(action)} title={t('Click to change')}>
+            {listeningFor === action ? t('Press a key') : shortcuts[action]}
           </button>
         </Row>
       ))}
       {failed.length > 0 && (
-        <div className="notice error" id="hotkey-failed"><AlertTriangle size={14} /> <span>Not working: {failed.map((n) => `${SHORTCUT_LABELS[n]} (${shortcuts[n]})`).join(', ')}. Another program is using the key, so choose a different one.</span></div>
+        <div className="notice error" id="hotkey-failed"><AlertTriangle size={14} /> <span>{t('Not working:')} {failed.map((n) => `${t(SHORTCUT_LABELS[n])} (${shortcuts[n]})`).join(', ')}{t('. Another program is using the key, so choose a different one.')}</span></div>
       )}
-      <Row title="Hotkeys work while other programs are open" help="If one does nothing in a program that runs as administrator, run this app as administrator too.">
-        <button id="btn-reset-hotkeys" type="button" className="btn quiet" onClick={() => save(DEFAULT_SHORTCUTS)}>Reset to F6, F7, F8</button>
+      <Row title={t('Hotkeys work while other programs are open')} help={t('If one does nothing in a program that runs as administrator, run this app as administrator too.')}>
+        <button id="btn-reset-hotkeys" type="button" className="btn quiet" onClick={() => save(DEFAULT_SHORTCUTS)}>{t('Reset to F6, F7, F8')}</button>
       </Row>
     </section>
   );
@@ -278,15 +279,15 @@ function GuardSettings() {
 
   return (
     <section className="panel">
-      <Row title="Pause when I leave the window" help="The macro carries on when you come back to it.">
-        <Switch id="switch-guard" checked={guard.enabled} onChange={(on) => focusGuardService.setEnabled(on)} label="Pause when I leave the window" />
+      <Row title={t('Pause when I leave the window')} help={t('The macro carries on when you come back to it.')}>
+        <Switch id="switch-guard" checked={guard.enabled} onChange={(on) => focusGuardService.setEnabled(on)} label={t('Pause when I leave the window')} />
       </Row>
       {guard.enabled && (
-        <Row title="Window" help={process ? `In front now: ${process}${title ? `, ${title}` : ''}` : 'Choose the program the macro is for.'} wide>
+        <Row title={t('Window')} help={process ? t('In front now: {0}{1}', process, title ? `, ${title}` : '') : t('Choose the program the macro is for.')} wide>
           <WindowPicker id="select-guard-window" target={guard.target} />
         </Row>
       )}
-      {guard.enabled && !guard.target.process && <div className="notice"><AlertTriangle size={14} /> <span>Choose a window. Until then the macro never pauses by itself.</span></div>}
+      {guard.enabled && !guard.target.process && <div className="notice"><AlertTriangle size={14} /> <span>{t('Choose a window. Until then the macro never pauses by itself.')}</span></div>}
     </section>
   );
 }
@@ -294,6 +295,7 @@ function GuardSettings() {
 export function SettingsView({ connection, telemetry, autoStopMinutes, onAutoStopChange, onConnectHardware, onDisconnect, onModeChange, onExportAll, onImport }) {
   const [version, setVersion] = useState('');
   const scale = useUiScale();
+  const language = useLanguage();
   const isRunning = ['run', 'pause', 'live'].includes(telemetry.state);
   const { mode } = connection;
 
@@ -303,64 +305,67 @@ export function SettingsView({ connection, telemetry, autoStopMinutes, onAutoSto
     <div className="page">
       {window.electronAPI && (
         <>
-          <h2 className="group-title">What presses the keys</h2>
+          <h2 className="group-title">{t('What presses the keys')}</h2>
           <ModeSettings mode={mode} isRunning={isRunning} onChange={onModeChange} />
         </>
       )}
 
       {mode === 'board' && (
         <>
-          <h2 className="group-title">Board</h2>
+          <h2 className="group-title">{t('Board')}</h2>
           <BoardSettings connection={connection} telemetry={telemetry} onConnect={onConnectHardware} onDisconnect={onDisconnect} />
         </>
       )}
       {mode === 'pc' && <section className="panel"><ReleaseRow connection={connection} /></section>}
       {mode === 'window' && (
         <>
-          <h2 className="group-title">In the background</h2>
+          <h2 className="group-title">{t('In the background')}</h2>
           <BackgroundSettings connection={connection} isRunning={isRunning} />
         </>
       )}
       {mode === 'mumu' && (
         <>
-          <h2 className="group-title">MuMu player</h2>
+          <h2 className="group-title">{t('MuMu player')}</h2>
           <MuMuSettings connection={connection} isRunning={isRunning} />
         </>
       )}
 
-      <h2 className="group-title">Hotkeys</h2>
+      <h2 className="group-title">{t('Hotkeys')}</h2>
       <HotkeySettings isRunning={isRunning} />
 
-      <h2 className="group-title">Stopping by itself</h2>
+      <h2 className="group-title">{t('Stopping by itself')}</h2>
       {!isHiddenMode(mode) && <GuardSettings />}
       <section className="panel">
-        <Row title="Auto-stop" help="Stops a macro that has run this long. 0 means never.">
-          <NumberField id="input-auto-stop" min={0} max={1440} value={autoStopMinutes} onCommit={onAutoStopChange} aria-label="Minutes until auto-stop" /> <span className="muted">minutes</span>
+        <Row title={t('Auto-stop')} help={t('Stops a macro that has run this long. 0 means never.')}>
+          <NumberField id="input-auto-stop" min={0} max={1440} value={autoStopMinutes} onCommit={onAutoStopChange} aria-label={t('Minutes until auto-stop')} /> <span className="muted">{t('minutes')}</span>
         </Row>
         {mode === 'board'
-          ? <Row title="The board also protects itself" help="It stops if this app goes silent for 2 seconds, or when you press its BOOT button." />
-          : <Row title="If this app hangs or crashes" help="Everything stops within 2 seconds, and no key stays pressed." />}
-        <Row title="Playing online" help={`Many online games ban accounts that use macros. Close this app before you play them.${mode === 'board' ? '' : ' Without the board, competitive online games are refused.'}`} />
+          ? <Row title={t('The board also protects itself')} help={t('It stops if this app goes silent for 2 seconds, or when you press its BOOT button.')} />
+          : <Row title={t('If this app hangs or crashes')} help={t('Everything stops within 2 seconds, and no key stays pressed.')} />}
+        <Row title={t('Playing online')} help={t('Many online games ban accounts that use macros. Close this app before you play them.{0}', mode === 'board' ? '' : t(' Without the board, competitive online games are refused.'))} />
       </section>
 
       {window.electronAPI && (
         <>
-          <h2 className="group-title">Display</h2>
+          <h2 className="group-title">{t('Display')}</h2>
           <section className="panel">
-            <Row title="Size" help="Ctrl + and Ctrl - also change it. Ctrl 0 goes back to 120%.">
-              <Segmented id="select-ui-scale" label="Size" value={scale} options={SCALE_OPTIONS} onChange={setUiScale} />
+            <Row title={t('Size')} help={t('Ctrl + and Ctrl - also change it. Ctrl 0 goes back to 120%.')}>
+              <Segmented id="select-ui-scale" label={t('Size')} value={scale} options={SCALE_OPTIONS} onChange={setUiScale} />
+            </Row>
+            <Row title={t('Language')} help={t('The TH/EN button at the top does the same.')}>
+              <Segmented id="select-language" label={t('Language')} value={language} options={LANGUAGES} onChange={setLanguage} />
             </Row>
           </section>
         </>
       )}
 
-      <h2 className="group-title">Your macros and flows</h2>
+      <h2 className="group-title">{t('Your macros and flows')}</h2>
       <section className="panel">
-        <Row title="Back up" help="Saves every macro and flow to one file. It contains the pictures of your flows.">
-          <button id="btn-backup-all" type="button" className="btn" onClick={onExportAll}>Save backup</button>
+        <Row title={t('Back up')} help={t('Saves every macro and flow to one file. It contains the pictures of your flows.')}>
+          <button id="btn-backup-all" type="button" className="btn" onClick={onExportAll}>{t('Save backup')}</button>
         </Row>
-        <Row title="Restore" help="Adds the macros and flows from a file. The ones you have stay as they are.">
-          <FileButton id="btn-restore" className="btn" onText={onImport}>Choose file</FileButton>
+        <Row title={t('Restore')} help={t('Adds the macros and flows from a file. The ones you have stay as they are.')}>
+          <FileButton id="btn-restore" className="btn" onText={onImport}>{t('Choose file')}</FileButton>
         </Row>
       </section>
       {version && <p className="small muted" style={{ textAlign: 'center' }}>Macro Control Center {version}</p>}

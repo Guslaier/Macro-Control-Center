@@ -8,6 +8,7 @@ const { SerialLink, listPorts } = require('./serial.cjs');
 const { stopVariants } = require('./stopKeys.cjs');
 const { createFinder, COMPETITIVE_GAMES } = require('./finder.cjs');
 const { VirtualLink, isVirtual } = require('./virtual.cjs');
+const { useLanguageOf } = require('./language.cjs');
 const { createMuMu } = require('./mumu.cjs');
 
 const APP_NAME = 'Macro Control Center';
@@ -57,6 +58,8 @@ function broadcastToWindows(channel, data) {
 // --- Who presses the keys: the ESP32, or VirtualBoard.exe in its place ---
 const INPUT_MODE_KEY = 'macro_control_input_mode'; // 'board' | 'pc' | 'window' | 'mumu'
 const MUMU_PLAYER_KEY = 'macro_control_mumu_player';
+const LANGUAGE_KEY = 'macro_control_language'; // 'en' | 'th'
+useLanguageOf(() => store?.get(LANGUAGE_KEY));
 const mumu = createMuMu({ getChosen: () => store.get(MUMU_PLAYER_KEY) });
 
 let lastSerialStatus = { connected: false };

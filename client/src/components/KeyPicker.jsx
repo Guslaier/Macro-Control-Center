@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { X } from 'lucide-react';
 import { getKeysByCategory, resolveKeyFromEvent } from '../services/keyCatalog.js';
+import { t } from '../services/language.js';
 
 const GROUP_TITLES = {
   MODIFIER: 'Ctrl, Alt, Shift, Win', NAVIGATION: 'Arrows and paging', CONTROL: 'Editing and control', LETTER: 'Letters',
@@ -51,20 +52,20 @@ export function KeyPicker({ isOpen, onClose, onSelectKey, currentKey }) {
 
   return (
     <div className="modal-backdrop" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <div className="modal-box picker" role="dialog" aria-modal="true" aria-label="Choose a key">
+      <div className="modal-box picker" role="dialog" aria-modal="true" aria-label={t('Choose a key')}>
         <div className="picker-head">
-          <h2>Choose a key</h2>
-          <button id="btn-close-picker" type="button" className="btn quiet icon" onClick={onClose} aria-label="Close"><X size={15} /></button>
+          <h2>{t('Choose a key')}</h2>
+          <button id="btn-close-picker" type="button" className="btn quiet icon" onClick={onClose} aria-label={t('Close')}><X size={15} /></button>
         </div>
-        <p className="picker-hint">Press it on your keyboard, or click it here.</p>
+        <p className="picker-hint">{t('Press it on your keyboard, or click it here.')}</p>
         <div className="picker-search">
-          <input id="input-key-search" type="text" placeholder="Search, for example enter or num 5" value={search} onChange={(e) => setSearch(e.target.value)} />
+          <input id="input-key-search" type="text" placeholder={t('Search, for example enter or num 5')} value={search} onChange={(e) => setSearch(e.target.value)} />
         </div>
         <div className="picker-keys">
-          {groups.length === 0 && <p>No key matches "{search}".</p>}
+          {groups.length === 0 && <p>{t('No key matches "')}{search}".</p>}
           {groups.map((group) => (
             <section key={group.key}>
-              <h3>{GROUP_TITLES[group.key] || group.title}</h3>
+              <h3>{t(GROUP_TITLES[group.key] || group.title)}</h3>
               <div className="picker-group">
                 {group.items.map((key) => (
                   <button key={key.id} type="button" className="cap" aria-pressed={currentKey === key.id} data-key={key.id} title={`${key.label} (${key.hex})`} onClick={() => { onSelectKey(key.id); onClose(); }}>
