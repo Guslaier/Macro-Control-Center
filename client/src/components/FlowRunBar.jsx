@@ -4,9 +4,9 @@ import { formatClock } from '../services/macroModel.js';
 import { shortcutSettings } from '../services/shortcutSettings.js';
 import { Hint } from './ui';
 
-export function describeFlow(state, process) {
+export function describeFlow(state, process, inputMode) {
   if (state.mode === 'pause') return 'Paused';
-  if (state.mode === 'away') return `Waiting for you to open ${process}`;
+  if (state.mode === 'away') return `Waiting for you to open ${inputMode === 'mumu' ? 'MuMu' : process}`;
   return state.isDry ? 'Trying it out, nothing is clicked' : 'Running';
 }
 
@@ -23,9 +23,9 @@ export function FlowRunBar({ flow, state, problem, connection, onStart, onTry, o
 
   const isPaused = state.mode === 'pause';
   const mood = state.isActive ? (state.mode === 'run' ? 'running' : 'paused') : problem ? 'offline' : 'ready';
-  const idleText = problem || (connection.isReady ? 'Ready' : 'Ready to try. Connect the board to run it for real.');
+  const idleText = problem || (connection.isReady ? 'Ready' : connection.mode === 'board' ? 'Ready to try. Connect the board to run it for real.' : 'Starting');
   const text = state.isActive
-    ? `${describeFlow(state, flow.process)}${state.round > 1 ? `, round ${state.round}` : ''}, ${formatClock(Date.now() - state.startedAt)}`
+    ? `${describeFlow(state, flow.process, connection.mode)}${state.round > 1 ? `, round ${state.round}` : ''}, ${formatClock(Date.now() - state.startedAt)}`
     : idleText;
 
   return (

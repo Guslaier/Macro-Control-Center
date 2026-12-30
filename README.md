@@ -1,15 +1,31 @@
-# Macro Control Center 2.3
-> **Keyboard and mouse automation that runs through an ESP32 and arrives over Bluetooth**
+# Macro Control Center 2.4
+> **Keyboard and mouse automation, through an ESP32 over Bluetooth or without any board**
 
 ---
 
 ## ⚡ Overview
 
-**Macro Control Center** records, edits and runs keyboard macros. The macro itself runs on a separate ESP32 board, not on the PC that gets the keys. **Flows** go one step further: they look for a picture on the screen and then click, type or run a macro.
+**Macro Control Center** records, edits and runs keyboard macros. They run on a separate ESP32 board, or without one in three other [modes](#-four-modes). **Flows** go one step further: they look for a picture on the screen and then click, type or run a macro.
 
 > **Online games:** many of them ban accounts that use macros, and running the macro on separate hardware does not prevent that. Anti-cheat software can also judge how the input behaves, not only which programs are running. Do not use this in games that forbid macros.
 
-Unlike conventional software macro utilities (e.g. AutoHotkey, Razer Synapse, Logitech G Hub) which inject code, hook system APIs, or emulate inputs at the OS driver level, this system offloads execution to an **ESP32 microcontroller** operating as an isolated **Hardware BLE HID Keyboard and Mouse**.
+### 🎛️ Four Modes
+Choose one in *Settings*. The same macros and flows work in all of them. The app never switches by itself.
+
+| Mode | For | Board | Your own mouse |
+| :--- | :--- | :--- | :--- |
+| **ESP32 board** | Windows programs and games. The board is a Bluetooth keyboard and mouse. | yes | is moved |
+| **This PC** | Most Windows programs. Windows itself presses the keys (`SendInput`). Some games do not accept it. | no | is moved |
+| **In the background** | One chosen window, even while another one covers it. Many programs accept it, most games do not. | no | stays free |
+| **MuMu player** | Apps in the MuMu Android player, even while it is covered or minimized. | no | stays free |
+
+In the last two modes a second mouse pointer shows where the app is working.
+
+- **In the background**: *Settings* has *Try a click* and *Try a key*, which show whether the chosen window reacts. The window must not be minimized. Programs built on Chromium (Chrome, Discord, many others) take clicks and keys while covered, but scroll only while they are not covered.
+- **MuMu player**: Capture the pictures of a flow in this mode, from the player itself. Android only knows taps, so there is no right or middle click. `Esc` is the *Back* button, and the wheel is a swipe. Tested with MuMuPlayer 6.8 (Android 15).
+- **Programs that run as administrator** accept nothing from *This PC* and *In the background*, unless the app runs as administrator too.
+- **Without a board there is no `BOOT` button.** `F8` and *Stop* work in every mode, and everything is released within about 2 seconds when the app hangs or closes.
+- **The three modes without a board refuse well-known competitive online games**, on Windows and in MuMu. That list is not complete, so the warning above still applies. Windows marks these keys and clicks as coming from a program, and the app does not hide that.
 
 ### 🔌 Why a Separate Board?
 - **Nothing to Install**: The PC that gets the keys sees a standard Bluetooth keyboard and mouse, so it needs no extra software or drivers.
@@ -49,7 +65,7 @@ Unlike conventional software macro utilities (e.g. AutoHotkey, Razer Synapse, Lo
 
 ## 📦 System Architecture & Features
 
-### 1. Hardware Firmware (`firmware/esp32_macro_controller`)
+### 1. Hardware Firmware, only for the ESP32 board mode (`firmware/esp32_macro_controller`)
 - **FreeRTOS Dual-Core Architecture**:
   - `TaskSerial` (Core 0, Priority 2): Non-blocking serial packet parser (`[HEADER]:[PAYLOAD]\n`) & telemetry loop.
   - `TaskMacro` (Core 1, Priority 1): Real-time macro execution engine. Uses 10ms interruptible delay slices for instant stop/pause response.
@@ -75,7 +91,7 @@ Unlike conventional software macro utilities (e.g. AutoHotkey, Razer Synapse, Lo
 - **Custom App Icons**: Multi-resolution Windows icon (`.ico`) and high-res asset (`.png`) for taskbar, windows, and titlebars.
 
 ### 3. Flow: act on what is on the screen
-A flow is a list of blocks for one chosen window. It needs firmware 2.2.0, except for *Try without clicking*.
+A flow is a list of blocks for one chosen window, or for the MuMu player. With the board it needs firmware 2.2.0, except for *Try without clicking*.
 
 1. Choose the window, press *Add* and then *If a picture is there* or *Wait for a picture*.
 2. Drag a frame around the button on the frozen screen. Drag a second one near it to be safer: the flow then only acts when both are there, in the same place next to each other.
@@ -86,11 +102,11 @@ A flow is a list of blocks for one chosen window. It needs firmware 2.2.0, excep
 - **Conditions**: Several pictures with *and* / *or*, *is there* / *is not there*, a minimum score, a search area, and an optional color check.
 - **When the screen changes**: One picture can have several looks. If the display scale changed, press *Test* and click the right place once. The new look is kept next to the old one.
 - **Before each click** on a found picture it looks again, then moves the mouse and reads back where the pointer really is.
-- **Ways to stop**: `F8`, *Stop*, the `BOOT` button, and the board itself after 2 seconds without the app. Each flow also has a time limit, and it waits while another window is in front.
+- **Ways to stop**: `F8`, *Stop*, the `BOOT` button, and the board itself after 2 seconds without the app. Each flow also has a time limit. With the board and *This PC* it waits while another window is in front.
 - **If the board loses its power or Bluetooth** while it holds a key, it cannot release that key any more. The app then does it on this PC.
 
 **Limits**
-- The board must be paired with the PC the app runs on, because the app only sees the screens of that PC. The app has to stay open.
+- A board must be paired with the PC the app runs on, because the app only sees the screens of that PC. The app has to stay open.
 - Games in exclusive fullscreen can be captured as black. Use borderless window.
 - A picture has to look much the same each time. Moving backgrounds and large changes in brightness lower the score.
 - Flows refuse to run in well-known competitive online games such as Valorant. That list is not complete, so the warning at the top still applies.
@@ -101,9 +117,9 @@ A flow is a list of blocks for one chosen window. It needs firmware 2.2.0, excep
 
 Before building or running the project, ensure you have:
 1. **Node.js**: `v20` or higher (`npm test` needs `v22+`).
-2. **ESP32 Board**: ESP32-WROOM-32 or compatible development board.
+2. **ESP32 Board**: ESP32-WROOM-32 or compatible development board. Not needed for the three other modes.
 3. **Operating System**: Windows 10/11 (for C# Win32 Focus Guard integration).
-4. **Firmware Toolchain**: [Arduino IDE](https://www.arduino.cc/en/software) with the ESP32 core 3.x, or PlatformIO.
+4. **Firmware Toolchain**, only for the board: [Arduino IDE](https://www.arduino.cc/en/software) with the ESP32 core 3.x, or PlatformIO.
 
 ---
 
@@ -187,16 +203,20 @@ pio run --target upload
 
 ---
 
-### Part 3: Compiling the C# Helpers (`FocusMonitor.exe`, `ScreenFinder.exe`)
+### Part 3: Compiling the C# Helpers (`FocusMonitor.exe`, `ScreenFinder.exe`, `VirtualBoard.exe`)
 
-Both programs in `client/electron/bin` are pre-compiled and ready for use. If you modify `FocusMonitor.cs` (which window is in front) or `ScreenFinder.cs` (finds pictures for flows), recompile it using the built-in Windows .NET C# compiler:
+The programs in `client/electron/bin` are pre-compiled and ready for use. `FocusMonitor` watches which window is in front, `ScreenFinder` finds pictures for flows, and `VirtualBoard` presses keys and moves the mouse in the modes without a board. The last two share `Win.cs` (windows) and `MuMu.cs` (the MuMu player). If you modify them, recompile them using the built-in Windows .NET C# compiler:
 
 ```powershell
-& "C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /target:winexe /out:client\electron\bin\FocusMonitor.exe client\electron\bin\FocusMonitor.cs
-& "C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe" -codepage:65001 -unsafe -optimize+ -platform:x64 -target:winexe -r:System.Web.Extensions.dll -out:client\electron\bin\ScreenFinder.exe client\electron\bin\ScreenFinder.cs
+cd client\electron\bin
+$csc = "C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
+$options = "-codepage:65001", "-unsafe", "-optimize+", "-platform:x64", "-target:winexe", "-r:System.Web.Extensions.dll"
+& $csc -target:winexe -out:FocusMonitor.exe FocusMonitor.cs
+& $csc $options -out:ScreenFinder.exe ScreenFinder.cs Win.cs MuMu.cs
+& $csc $options -out:VirtualBoard.exe VirtualBoard.cs Win.cs MuMu.cs
 ```
 
-*(Note: Close the app before recompiling, because it keeps both programs running).*
+*(Note: Close the app before recompiling, because it keeps these programs running).*
 
 ---
 
@@ -232,6 +252,16 @@ The `SYNC` JSON has `p` name, `m` mode (`inf`, `count`, `once`), `tl` loops, `mp
 
 The app also works with the original 2.0 firmware, limited to 2 KB per macro. Flows need 2.2.0.
 
+### Without a board
+`VirtualBoard.exe --mode pc|window|mumu` speaks the same protocol on its standard input and output, so the rest of the app does not notice the difference. It adds two things:
+
+| App to helper | Meaning |
+| :--- | :--- |
+| `AIM:{json}` | Where the keys and clicks go: `process` for a window, or `root`, `player`, `window` and `screen` for MuMu. |
+| `DO:<n> MOVETO <x> <y>` | Moves the pointer straight to a place: pixels on the screen, or in the picture of the MuMu player. |
+
+It also releases everything and ends when its input is closed. More error codes: `BLOCKED`, `NEEDS_ADMIN`, `NO_TARGET`, `NO_WINDOW`, `MINIMIZED`, `NO_PLAYER`, `LEFT_ONLY`.
+
 ---
 
 ## ⌨️ Global Shortcuts & Hotkeys
@@ -240,8 +270,8 @@ The app also works with the original 2.0 firmware, limited to 2 KB per macro. Fl
 | :--- | :--- | :--- |
 | **`F6`** | Toggle Run / Stop | Starts or stops the selected macro. On the *Flow* page it starts or stops the flow. |
 | **`F7`** | Toggle Pause / Resume | Pauses or resumes execution mid-loop. |
-| **`F8`** | Emergency Stop | Hard failsafe: immediately stops the macro or flow and releases all keys and mouse buttons. Also works while the board holds Ctrl, Alt, Shift or Win. |
-| **`GPIO 0`** | Hardware Kill Switch | Physical `BOOT` button on ESP32 board for emergency stop. |
+| **`F8`** | Emergency Stop | Hard failsafe: immediately stops the macro or flow and releases all keys and mouse buttons. Also works while a macro or flow holds Ctrl, Alt, Shift or Win. |
+| **`GPIO 0`** | Hardware Kill Switch | Physical `BOOT` button on ESP32 board for emergency stop. Only in the board mode. |
 | **`Ctrl +` / `Ctrl -` / `Ctrl 0`** | Display Size | Larger, smaller, back to 120%. Only while the app is in front. |
 
 ---
@@ -256,10 +286,14 @@ Macro Control Center/
 │   │   ├── bin/
 │   │   │   ├── FocusMonitor.cs           # C# Win32 Foreground Hook Source
 │   │   │   ├── FocusMonitor.exe          # Compiled binary
-│   │   │   ├── ScreenFinder.cs           # Finds pictures on the screen
-│   │   │   └── ScreenFinder.exe          # Compiled binary
+│   │   │   ├── ScreenFinder.cs / .exe    # Finds pictures on the screen
+│   │   │   ├── VirtualBoard.cs / .exe    # Keyboard and mouse without a board
+│   │   │   ├── Win.cs                    # Windows and their pictures, used by both
+│   │   │   └── MuMu.cs                   # Screen and touch of the MuMu player, used by both
 │   │   ├── main.cjs                      # Electron Main Process & IPC handlers
 │   │   ├── serial.cjs                    # COM port connection
+│   │   ├── virtual.cjs                   # Runs VirtualBoard.exe in place of the board
+│   │   ├── mumu.cjs                      # Finds the MuMu players and the app in front
 │   │   ├── finder.cjs                    # Pictures of flows and ScreenFinder.exe
 │   │   ├── stopKeys.cjs                  # F8 together with Ctrl, Alt, Shift and Win
 │   │   ├── picker.html                   # Frozen screen to capture, test and choose on
@@ -270,7 +304,7 @@ Macro Control Center/
 │   │   └── icon.png                      # Web app icon
 │   ├── src/
 │   │   ├── components/                   # React Components (RunView, MacroEditor, FlowView, SettingsView, RunBar, OverlayHUD)
-│   │   ├── services/                     # SerialManager, FocusGuard, flow model and runner, KeyCatalog, Storage
+│   │   ├── services/                     # SerialManager, input modes, FocusGuard, flow model and runner, KeyCatalog, Storage
 │   │   ├── App.jsx                       # Main App Shell & State Router
 │   │   └── index.css                     # Colors and styles
 │   ├── scripts/ensure-electron.cjs       # Repairs an incomplete Electron install

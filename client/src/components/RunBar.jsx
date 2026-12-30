@@ -9,6 +9,7 @@ function describe({ telemetry, connection, session, isGuardPaused, stepCount }) 
   if (telemetry.state === 'run') return ['running', `Running: ${progress}`];
   if (telemetry.state === 'pause') return ['paused', isGuardPaused ? 'Paused because you left the window' : `Paused: ${progress}`];
   if (connection.isReady) return ['ready', stepCount ? 'Ready' : 'No steps yet'];
+  if (connection.mode !== 'board') return ['offline', 'Starting'];
   return ['offline', connection.isConnected ? 'The board is starting' : 'The board is not connected'];
 }
 

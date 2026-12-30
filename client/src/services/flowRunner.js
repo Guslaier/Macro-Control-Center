@@ -18,6 +18,9 @@ const CLICK_MS = 60;
 const DOUBLE_GAP_MS = 90;
 const MIN_ROUND_MS = 50;     // an empty loop must not use all of the processor
 const MACRO_STEP_GAP_MS = 5; // same as the board
+const DRAG_STEP_PX = 30;     // for hands that can put the mouse exactly somewhere
+const DRAG_STEP_MS = 10;
+const NOT_THERE = new Set(['NOT_FRONT', 'NO_WINDOW', 'MINIMIZED', 'NO_PLAYER']); // the window may come back
 const LOWER_FOR_RECHECK = 0.1; // the button may look a little different under the mouse
 const RECHECK_REACH = 8;
 
@@ -176,7 +179,7 @@ export class FlowRunner {
     try {
       return await call();
     } catch (err) {
-      if (err.code === 'NOT_FRONT' || err.code === 'NO_WINDOW') return null;
+      if (NOT_THERE.has(err.code)) return null;
       throw new FlowEnd(err.message);
     }
   }
@@ -380,9 +383,29 @@ export class FlowRunner {
     await this.gate();
     const at = await this.see(() => this.eyes.at(x, y));
     this.check();
+    if (at?.isOutside) throw new SkipRest('That spot is outside of the window, so nothing was clicked. The rest of this part is skipped.');
     if (!at || !same(at.process, this.flow.process)) {
       throw new SkipRest(`${at?.process ? `"${at.process}"` : 'Something else'} covers that spot, so nothing was clicked. The rest of this part is skipped.`);
     }
+  }
+
+  /**
+   * For hands that can put the mouse exactly somewhere. While a button is down it takes a way there,
+   * because programs only follow a drag that they see moving.
+   */
+  async putAt(x, y) {
+    await this.gate();
+    if (this.button) {
+      const from = await this.see(() => this.eyes.cursor());
+      const steps = Math.ceil(Math.hypot(x - from.x, y - from.y) / DRAG_STEP_PX);
+      for (let i = 1; i < steps; i++) {
+        await this.hands.moveTo(Math.round(from.x + ((x - from.x) * i) / steps), Math.round(from.y + ((y - from.y) * i) / steps));
+        await this.nap(DRAG_STEP_MS);
+        await this.gate();
+        if (!this.button) return; // let go, because the window went away
+      }
+    }
+    await this.hands.moveTo(x, y);
   }
 
   /**
@@ -391,6 +414,10 @@ export class FlowRunner {
    */
   async moveTo(x, y) {
     if (this.hands.isDry) return;
+    if (this.hands.moveTo) {
+      await this.putAt(x, y);
+      return;
+    }
     let gain = 1;
     let stuck = 0;
     let slides = 0;  // pushes in a row that only slid along the edge of a screen

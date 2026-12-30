@@ -47,20 +47,21 @@ export function FlowView({ store, profiles, connection, state, lines, problems, 
   const [windowError, setWindowError] = useState('');
   const importRef = useRef(null);
   const isLocked = state.isActive;
+  const isMuMu = connection.mode === 'mumu';
 
   // Says right away when flows are not possible in this program
   useEffect(() => {
     let isCurrent = true;
     setWindowError('');
-    if (flow.process && api) {
+    if (flow.process && api && !isMuMu) {
       api.front({ process: flow.process }).then((a) => { if (isCurrent && !a.ok && a.code === 'BLOCKED') setWindowError(a.error); });
     }
     return () => { isCurrent = false; };
-  }, [flow.process]);
+  }, [flow.process, isMuMu]);
 
   // --- Picking on the screen ---
   const pick = async (command, query) => {
-    if (!flow.process) {
+    if (!flow.process && !isMuMu) {
       toast('warning', 'Choose the window this flow is for first.');
       return null;
     }
@@ -247,9 +248,11 @@ export function FlowView({ store, profiles, connection, state, lines, problems, 
           <input id="input-flow-name" type="text" maxLength={60} value={flow.name} onChange={(e) => edit({ name: e.target.value }, 'name')} />
         </label>
         <div className="field" style={{ flex: '1.4 1 190px', minWidth: 0 }}>
-          <span>Works in this window only</span>
+          <span>{isMuMu ? 'Works in' : 'Works in this window only'}</span>
           <span className="field-inline">
-            <WindowPicker id="select-flow-window" target={{ process: flow.process }} disabled={isLocked} onChoose={(process) => edit({ process })} label="Window the flow is for" />
+            {isMuMu
+              ? <strong id="flow-in-mumu" title="The mode is chosen in Settings">The MuMu player</strong>
+              : <WindowPicker id="select-flow-window" target={{ process: flow.process }} disabled={isLocked} onChoose={(process) => edit({ process })} label="Window the flow is for" />}
           </span>
         </div>
         <div className="field">
@@ -273,7 +276,7 @@ export function FlowView({ store, profiles, connection, state, lines, problems, 
         {flow.blocks.length === 0 && (
           <div className="step-list-empty">
             <strong>No blocks yet</strong>
-            {flow.process ? 'Start with "Wait for a picture" or "If a picture is there", then say what to do.' : 'Choose the window above first. Then add a picture to look for and what to do.'}
+            {flow.process || isMuMu ? 'Start with "Wait for a picture" or "If a picture is there", then say what to do.' : 'Choose the window above first. Then add a picture to look for and what to do.'}
           </div>
         )}
         <FlowList blocks={flow.blocks} parentId={null} branch="blocks" ctx={ctx} />

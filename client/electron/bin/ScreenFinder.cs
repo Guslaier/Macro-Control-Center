@@ -21,8 +21,6 @@ using System.Text;
 using System.Threading.Tasks;
 using System.Web.Script.Serialization;
 
-class Fail : Exception { public Fail(string code) : base(code) { } }
-
 /// <summary>One number per pixel</summary>
 class Map {
     public int W, H;
@@ -251,119 +249,6 @@ unsafe static class Vision {
     }
 }
 
-static class Win {
-    [StructLayout(LayoutKind.Sequential)] public struct RECT { public int L, T, R, B; }
-    [StructLayout(LayoutKind.Sequential)] public struct POINT { public int X, Y; }
-    delegate bool EnumProc(IntPtr h, IntPtr l);
-    [DllImport("user32.dll")] static extern bool SetProcessDpiAwarenessContext(IntPtr v);
-    [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
-    [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
-    [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc p, IntPtr l);
-    [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
-    [DllImport("user32.dll")] static extern bool IsIconic(IntPtr h);
-    [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out RECT r);
-    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
-    [DllImport("user32.dll")] static extern int GetWindowLong(IntPtr h, int i);
-    [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr h, int c);
-    [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int w, int t, uint flags);
-    [DllImport("user32.dll")] static extern bool GetCursorPos(out POINT p);
-    [DllImport("user32.dll")] static extern short GetAsyncKeyState(int vk);
-    [DllImport("user32.dll")] static extern uint MapVirtualKey(uint code, uint type);
-    [DllImport("user32.dll")] static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extra);
-    [DllImport("user32.dll")] static extern void mouse_event(uint flags, int x, int y, uint data, UIntPtr extra);
-
-    static bool IsDown(int vk) { return (GetAsyncKeyState(vk) & 0x8000) != 0; }
-
-    // When the board loses its power, it cannot tell Windows any more that a key went up, and Windows
-    // keeps repeating that key. This lets go of everything that is down. It never presses anything.
-    public static int LetGo() {
-        int count = 0;
-        int[,] buttons = { { 1, 0x0004 }, { 2, 0x0010 }, { 4, 0x0040 } }; // left, right, middle: up
-        for (int i = 0; i < 3; i++) if (IsDown(buttons[i, 0])) { mouse_event((uint)buttons[i, 1], 0, 0, 0, UIntPtr.Zero); count++; }
-        for (int vk = 8; vk < 255; vk++) {
-            if (vk >= 16 && vk <= 18) continue; // Shift, Ctrl and Alt have their own left and right codes
-            if (!IsDown(vk)) continue;
-            bool isExtended = (vk >= 33 && vk <= 46) || (vk >= 91 && vk <= 93) || vk == 111 || vk == 144 || vk == 163 || vk == 165;
-            keybd_event((byte)vk, (byte)MapVirtualKey((uint)vk, 0), isExtended ? 3u : 2u, UIntPtr.Zero);
-            count++;
-        }
-        return count;
-    }
-    [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(POINT p);
-    [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr h, uint f);
-    [DllImport("user32.dll")] static extern IntPtr MonitorFromWindow(IntPtr h, uint f);
-    [DllImport("user32.dll")] static extern int GetSystemMetrics(int i);
-    [DllImport("shcore.dll")] static extern int GetDpiForMonitor(IntPtr m, int type, out uint x, out uint y);
-    [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr h, int a, out RECT r, int size);
-
-    public static void UseRealPixels() {
-        try { if (SetProcessDpiAwarenessContext(new IntPtr(-4))) return; } catch (EntryPointNotFoundException) { }
-        SetProcessDPIAware();
-    }
-
-    public static string ProcessOf(IntPtr h) {
-        uint pid;
-        GetWindowThreadProcessId(h, out pid);
-        if (pid == 0) return "";
-        try { using (Process p = Process.GetProcessById((int)pid)) return p.ProcessName; } catch { return ""; }
-    }
-
-    public static IntPtr Front { get { return GetForegroundWindow(); } }
-
-    public static bool Is(string a, string b) { return string.Equals(a, b, StringComparison.OrdinalIgnoreCase); }
-
-    /// <summary>The part of the window that can be seen</summary>
-    public static Rectangle Bounds(IntPtr h) {
-        RECT r;
-        if (DwmGetWindowAttribute(h, 9, out r, Marshal.SizeOf(typeof(RECT))) != 0 && !GetWindowRect(h, out r)) throw new Fail("NO_WINDOW");
-        Rectangle all = new Rectangle(GetSystemMetrics(76), GetSystemMetrics(77), GetSystemMetrics(78), GetSystemMetrics(79));
-        Rectangle seen = Rectangle.Intersect(Rectangle.FromLTRB(r.L, r.T, r.R, r.B), all);
-        if (seen.Width < 8 || seen.Height < 8) throw new Fail("NO_WINDOW");
-        return seen;
-    }
-
-    public static int Dpi(IntPtr h) {
-        uint x, y;
-        return GetDpiForMonitor(MonitorFromWindow(h, 2), 0, out x, out y) == 0 ? (int)x : 96;
-    }
-
-    /// <summary>The largest window of a program</summary>
-    public static IntPtr Find(string process) {
-        IntPtr best = IntPtr.Zero;
-        long size = 0;
-        EnumWindows((h, l) => {
-            if (!IsWindowVisible(h) || (GetWindowLong(h, -20) & 0x80) != 0) return true;
-            RECT r;
-            bool small = IsIconic(h);
-            if (!GetWindowRect(h, out r)) return true;
-            long area = small ? 1 : (long)(r.R - r.L) * (r.B - r.T);
-            if (area > size && Is(ProcessOf(h), process)) { best = h; size = area; }
-            return true;
-        }, IntPtr.Zero);
-        if (best == IntPtr.Zero) throw new Fail("NO_WINDOW");
-        return best;
-    }
-
-    /// <summary>Puts a window above the others without giving it the keyboard</summary>
-    public static void Raise(IntPtr h) {
-        const uint NoMoveSizeActivate = 0x13;
-        if (IsIconic(h)) ShowWindow(h, 9);
-        bool isTopmost = (GetWindowLong(h, -20) & 0x8) != 0;
-        SetWindowPos(h, new IntPtr(-1), 0, 0, 0, 0, NoMoveSizeActivate);
-        if (!isTopmost) SetWindowPos(h, new IntPtr(-2), 0, 0, 0, 0, NoMoveSizeActivate);
-    }
-
-    public static Point Cursor() { POINT p; GetCursorPos(out p); return new Point(p.X, p.Y); }
-
-    public static string ProcessAt(int x, int y) { return ProcessOf(GetAncestor(WindowFromPoint(new POINT { X = x, Y = y }), 2)); }
-
-    public static Bitmap Capture(Rectangle r) {
-        Bitmap b = new Bitmap(r.Width, r.Height, PixelFormat.Format32bppRgb);
-        using (Graphics g = Graphics.FromImage(b)) g.CopyFromScreen(r.Location, Point.Empty, r.Size, CopyPixelOperation.SourceCopy);
-        return b;
-    }
-}
-
 static class Program {
     // 50% to 200% in steps small enough for a picture to still match in between
     static readonly double[] AllSizes = Enumerable.Range(0, 25).Select(i => 0.5 * Math.Pow(4, i / 24.0)).Concat(new[] { 1, 1.25, 1.5, 1.75, 0.8, 2 / 3.0 }).ToArray();
@@ -376,6 +261,47 @@ static class Program {
     static Bitmap frozen;
     static Rectangle frozenAt;
     static int frozenDpi;
+
+    // Where a request looks. "" is the screen, "window" a window that may be covered, "mumu" a MuMu player.
+    class View {
+        public Rectangle At;
+        public int Dpi;
+        public Func<Rectangle, Bitmap> Capture;
+        public IntPtr Window;
+    }
+
+    static View Look(Dictionary<string, object> q) {
+        if (Str(q, "via") == "mumu") {
+            MuMu.Open(Str(q, "root"), Int(q, "player"));
+            Size size = MuMu.ScreenSize();
+            return new View { At = new Rectangle(Point.Empty, size), Dpi = MuMu.Dpi(size), Capture = part => {
+                Bitmap whole = MuMu.Capture();
+                if (part.Location == Point.Empty && part.Size == whole.Size) return whole;
+                using (whole) return whole.Clone(Rectangle.Intersect(part, new Rectangle(Point.Empty, whole.Size)), PixelFormat.Format32bppRgb);
+            } };
+        }
+        IntPtr h = Win.Behind(Str(q, "process"));
+        return new View { At = Win.Whole(h), Dpi = Win.Dpi(h), Window = h, Capture = part => Win.Print(h, part) };
+    }
+
+    static bool IsHidden(Dictionary<string, object> q) { return testFrame == null && Str(q, "via") != ""; }
+
+    // For trying out whether a program reacts: how many pixels changed
+    static Vision.Img remembered;
+    static object Compare(Dictionary<string, object> q) {
+        View view = Look(q);
+        using (Bitmap b = view.Capture(view.At)) {
+            Vision.Img now = new Vision.Img(b, false);
+            Vision.Img old = remembered;
+            if (Yes(q, "remember")) remembered = now;
+            if (old == null || old.W != now.W || old.H != now.H) return new { changed = now.W * now.H };
+            int count = 0;
+            for (int i = 0; i + 2 < now.Bgr.Length; i += 4) {
+                if (Math.Abs(now.Bgr[i] - old.Bgr[i]) + Math.Abs(now.Bgr[i + 1] - old.Bgr[i + 1]) + Math.Abs(now.Bgr[i + 2] - old.Bgr[i + 2]) > 24) count++;
+            }
+            return new { changed = count };
+        }
+    }
 
     // Test mode
     static string testFrame, testProcess, testFront;
@@ -416,6 +342,11 @@ static class Program {
             using (Bitmap b = new Bitmap(testFrame)) frozen = new Bitmap(b);
             r = new Rectangle(0, 0, frozen.Width, frozen.Height);
             frozenDpi = testDpi;
+        } else if (IsHidden(q)) {
+            View view = Look(q);
+            r = view.At;
+            frozen = view.Capture(r);
+            frozenDpi = view.Dpi;
         } else {
             IntPtr h = Win.Find(Str(q, "process"));
             Win.Raise(h);
@@ -491,13 +422,17 @@ static class Program {
         string process = Str(q, "process");
         bool isFrozen = Yes(q, "frozen"); // the test button looks at the frozen window
         if (isFrozen && frozen == null) throw new Fail("NO_FRAME");
-        if (!isFrozen && (process == "" || !Win.Is(FrontProcess(), process))) throw new Fail("NOT_FRONT");
+        View view = !isFrozen && IsHidden(q) ? Look(q) : null;
+        if (!isFrozen && view == null && (process == "" || !Win.Is(FrontProcess(), process))) throw new Fail("NOT_FRONT");
 
         Rectangle window;
         int dpi;
         if (isFrozen) {
             window = frozenAt;
             dpi = frozenDpi;
+        } else if (view != null) {
+            window = view.At;
+            dpi = view.Dpi;
         } else if (testFrame != null) {
             using (Bitmap b = new Bitmap(testFrame)) window = new Rectangle(0, 0, b.Width, b.Height);
             dpi = testDpi;
@@ -532,7 +467,7 @@ static class Program {
             using (Bitmap whole = isFrozen ? new Bitmap(frozen) : new Bitmap(testFrame))
             using (Bitmap b = whole.Clone(new Rectangle(part.X - window.X, part.Y - window.Y, part.Width, part.Height), PixelFormat.Format32bppRgb)) image = new Vision.Img(b, false);
         } else {
-            using (Bitmap b = Win.Capture(part)) image = new Vision.Img(b, false);
+            using (Bitmap b = view != null ? view.Capture(part) : Win.Capture(part)) image = new Vision.Img(b, false);
         }
 
         bool isAny = Str(q, "match") == "any";
@@ -600,6 +535,10 @@ static class Program {
             case "crop": return Crop(q);
             case "locate": return Locate(q);
             case "front": {
+                if (IsHidden(q)) {
+                    View view = Look(q);
+                    return new { process = Str(q, "process"), x = view.At.X, y = view.At.Y, w = view.At.Width, h = view.At.Height };
+                }
                 if (testFrame != null) using (Bitmap b = new Bitmap(testFrame)) return new { process = testFront, x = 0, y = 0, w = b.Width, h = b.Height };
                 IntPtr h = Win.Front;
                 string name = Win.ProcessOf(h);
@@ -611,6 +550,7 @@ static class Program {
                 Point c = testFrame != null ? testCursor : Win.Cursor();
                 return new { x = c.X, y = c.Y };
             }
+            case "compare": return Compare(q);
             case "let-go": return new { count = testFrame != null ? 0 : Win.LetGo() };
             case "at": { // which program would get a click here?
                 string under = testFrame != null ? testProcess : Win.ProcessAt(Int(q, "x"), Int(q, "y"));

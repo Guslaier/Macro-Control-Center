@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import { Bluetooth, Copy, Minus, PictureInPicture2, Square, Usb, X } from 'lucide-react';
+import { AppWindow, Bluetooth, Copy, Minus, Monitor, PictureInPicture2, Smartphone, Square, Usb, X } from 'lucide-react';
+import { modeInfo } from '../services/inputMode.js';
 
 const TABS = [
   ['dashboard', 'Run'],
@@ -8,7 +9,17 @@ const TABS = [
   ['settings', 'Settings']
 ];
 
+const MODE_ICONS = { board: Usb, pc: Monitor, window: AppWindow, mumu: Smartphone };
+
+/** Without a board: where the keys go. Nothing to say for this PC, they go to whatever is in front. */
+function targetText({ mode, windowTarget }, isThere) {
+  if (mode === 'mumu') return isThere ? 'Open' : 'Not open';
+  if (mode === 'window') return !windowTarget ? 'No window' : isThere ? windowTarget : `${windowTarget} not open`;
+  return '';
+}
+
 export function linkText(connection) {
+  if (connection.mode !== 'board') return connection.isReady ? modeInfo(connection.mode).short : 'Starting';
   if (connection.isReady) return connection.port || 'USB';
   if (connection.isConnected) return 'Starting';
   return connection.isReconnecting ? 'Waiting' : 'No board';
@@ -25,6 +36,9 @@ export function TitleBar({ currentTab, onSelectTab, connection, telemetry, hasUn
 
   const usbState = connection.isReady ? 'ok' : connection.isConnected || connection.isReconnecting ? 'wait' : '';
   const isPaired = connection.isReady && !!telemetry.ble;
+  const isBoard = connection.mode === 'board';
+  const ModeIcon = MODE_ICONS[connection.mode];
+  const target = targetText(connection, isPaired);
 
   return (
     <header className="titlebar" onDoubleClick={(e) => { if (!e.target.closest('button')) api?.maximizeWindow(); }}>
@@ -39,12 +53,19 @@ export function TitleBar({ currentTab, onSelectTab, connection, telemetry, hasUn
       </nav>
 
       <div className="titlebar-end">
-        <button id="link-usb" type="button" className={`link-status ${usbState}`} onClick={() => onSelectTab('settings')} title="USB cable to the board">
-          <Usb size={14} /> {linkText(connection)}
+        <button id="link-usb" type="button" className={`link-status ${usbState}`} onClick={() => onSelectTab('settings')} title={isBoard ? 'USB cable to the board' : `Mode: ${modeInfo(connection.mode).name}`}>
+          <ModeIcon size={14} /> {linkText(connection)}
         </button>
-        <button id="link-bluetooth" type="button" className={`link-status ${isPaired ? 'ok' : ''}`} onClick={() => onSelectTab('settings')} title="Bluetooth from the board to the PC that gets the keys">
-          <Bluetooth size={14} /> {isPaired ? 'Paired' : 'Not paired'}
-        </button>
+        {isBoard && (
+          <button id="link-bluetooth" type="button" className={`link-status ${isPaired ? 'ok' : ''}`} onClick={() => onSelectTab('settings')} title="Bluetooth from the board to the PC that gets the keys">
+            <Bluetooth size={14} /> {isPaired ? 'Paired' : 'Not paired'}
+          </button>
+        )}
+        {target && (
+          <button id="link-target" type="button" className={`link-status ${isPaired ? 'ok' : ''}`} onClick={() => onSelectTab('settings')} title="Where the keys go">
+            <i className="state-dot" /> <span className="ellipsis">{target}</span>
+          </button>
+        )}
         {api && (
           <>
             <button id="btn-toggle-hud" type="button" className="btn quiet icon" onClick={() => api.toggleOverlay()} title="Show or hide the floating panel" aria-label="Show or hide the floating panel">

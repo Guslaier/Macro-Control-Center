@@ -258,10 +258,10 @@ export const macrosOf = (flow) => {
 };
 
 /** Everything that keeps the flow from running: [{ blockId, text }] */
-export function analyzeFlow(flow, { profiles = [] } = {}) {
+export function analyzeFlow(flow, { profiles = [], mode = 'board' } = {}) {
   const problems = [];
   const add = (blockId, message) => problems.push({ blockId, text: message });
-  if (!flow.process) add(null, 'Choose the window this flow is for.');
+  if (!flow.process && mode !== 'mumu') add(null, 'Choose the window this flow is for.');
   if (flow.blocks.length === 0) add(null, 'This flow has no blocks yet.');
 
   walk(flow, (b) => {
@@ -273,13 +273,14 @@ export function analyzeFlow(flow, { profiles = [] } = {}) {
       if (b.place.kind === 'found' && !sourceOf(flow, b.id)) add(b.id, 'There is no found picture to use here. Put this inside "Then" of a check, or choose a fixed spot.');
       if (b.place.kind === 'point' && !b.place.point) add(b.id, 'Choose the spot in the window.');
     }
+    if (b.type === 'CLICK' && b.button !== 'left' && mode === 'mumu') add(b.id, 'Android only knows taps. Choose the left click for MuMu.');
     if (b.type === 'DRAG' && b.to.kind === 'point' && !b.to.point) add(b.id, 'Choose where to drag to.');
     if (b.type === 'KEY' && !resolveKey(b.key).code) add(b.id, 'Choose a key.');
     if (b.type === 'MACRO') {
       const macro = profiles.find((p) => p.id === b.macroId);
       if (!macro) add(b.id, 'Choose a macro.');
       else if (macro.steps.length === 0) add(b.id, `"${macro.name}" has no steps.`);
-      else if (macro.steps.some((s) => s.action !== 'DELAY' && !resolveKey(s.key).code)) add(b.id, `"${macro.name}" has a key the board cannot send.`);
+      else if (macro.steps.some((s) => s.action !== 'DELAY' && !resolveKey(s.key).code)) add(b.id, `"${macro.name}" has a key that cannot be sent.`);
     }
   });
   return problems;

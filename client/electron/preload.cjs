@@ -28,6 +28,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   getSerialStatus: () => ipcRenderer.invoke('serial:status'),
   onSerialData: subscribe('serial:data'),
   onSerialStatus: subscribe('serial:status'),
+  listMuMu: () => ipcRenderer.invoke('mumu:list'),
 
   // Global shortcuts
   getShortcuts: () => ipcRenderer.invoke('shortcuts:get'),
@@ -54,7 +55,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
 
   // Flows. Every call answers { ok, result } or { ok: false, code, error }.
   flow: Object.fromEntries(
-    ['capture', 'pick-area', 'pick-point', 'test', 'find', 'front', 'cursor', 'at', 'picture', 'export-pictures', 'import-pictures', 'clean-pictures', 'set-running']
+    ['capture', 'pick-area', 'pick-point', 'test', 'find', 'front', 'cursor', 'at', 'picture', 'export-pictures', 'import-pictures', 'clean-pictures', 'set-running', 'compare']
       .map((name) => [name.replace(/-(.)/g, (_, c) => c.toUpperCase()), (query) => ipcRenderer.invoke(`flow:${name}`, query)])
   ),
 

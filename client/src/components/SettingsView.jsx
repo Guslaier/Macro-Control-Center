@@ -4,7 +4,10 @@ import {
   shortcutSettings, shortcutFromEvent, shortcutProblem, suspendGlobalShortcuts, DEFAULT_SHORTCUTS, SHORTCUT_LABELS
 } from '../services/shortcutSettings.js';
 import { serialManager } from '../services/serialManager.js';
+import { INPUT_MODES, MUMU_PLAYER_KEY, isHiddenMode } from '../services/inputMode.js';
 import { focusGuardService } from '../services/focusGuardService.js';
+import { storage } from '../services/storage.js';
+import { tryWindow } from '../services/windowTest.js';
 import { toast } from '../services/uiBus.js';
 import { UI_SCALES, setUiScale, useUiScale } from '../services/uiScale.js';
 import { NumberField } from './NumberField';
@@ -25,6 +28,103 @@ function Row({ title, help, children, wide }) {
       <div className="row-text"><strong>{title}</strong>{help && <p>{help}</p>}</div>
       {children && <div className={`row-control ${wide ? 'wide' : ''}`}>{children}</div>}
     </div>
+  );
+}
+
+function ModeSettings({ mode, isRunning, onChange }) {
+  const [isBusy, setIsBusy] = useState(false);
+  const choose = async (id) => {
+    if (id === mode || isBusy) return;
+    if (isRunning) {
+      toast('warning', 'Stop what is running before changing this.');
+      return;
+    }
+    setIsBusy(true);
+    await onChange(id);
+    setIsBusy(false);
+  };
+  return (
+    <section className="panel macro-list" id="mode-list" role="radiogroup" aria-label="What presses the keys">
+      {INPUT_MODES.map((m) => (
+        <div key={m.id} className={`macro-row mode-row ${m.id === mode ? 'selected' : ''}`}>
+          <button id={`mode-${m.id}`} type="button" role="radio" aria-checked={m.id === mode} className="macro-pick" onClick={() => choose(m.id)}>
+            <i className="macro-dot" />
+            <span className="mode-text"><strong>{m.name}</strong><span>{m.help}</span></span>
+          </button>
+        </div>
+      ))}
+    </section>
+  );
+}
+
+const ReleaseRow = ({ connection }) => (
+  <Row title="A key seems stuck" help="Lets go of every key and button that is still held.">
+    <button id="btn-unstick" type="button" className="btn" disabled={!connection.isReady} onClick={() => serialManager.unstickKeys()}>Release all keys</button>
+  </Row>
+);
+
+function BackgroundSettings({ connection, isRunning }) {
+  const [trying, setTrying] = useState('');
+  const process = connection.windowTarget;
+  const tryOut = async (kind) => {
+    setTrying(kind);
+    try {
+      const works = await tryWindow(process, kind);
+      if (works) toast('success', `${process} reacted to the ${kind}. This mode should work with it.`);
+      else if (works === false) toast('warning', `Nothing changed in ${process}. If you saw nothing either, it does not accept this mode. Use the board or "This PC" for it.`);
+    } catch (err) {
+      toast('error', err.message);
+    }
+    setTrying('');
+  };
+  const isLocked = isRunning || trying !== '' || !connection.isReady;
+  return (
+    <section className="panel">
+      <Row title="Window for macros" help="Other windows may cover it, but it must not be minimized. A flow has its own window, chosen on the Flow page." wide>
+        <WindowPicker id="select-window-target" target={{ process }} disabled={isLocked} onChoose={(p) => serialManager.setWindowTarget(p)} />
+      </Row>
+      <Row title="Does this program accept it?" help="Click: choose a spot where a click shows something. Key: types the letter a.">
+        <button id="btn-try-click" type="button" className="btn" disabled={isLocked || !process} onClick={() => tryOut('click')}>{trying === 'click' ? 'Trying' : 'Try a click'}</button>
+        <button id="btn-try-key" type="button" className="btn" disabled={isLocked || !process} onClick={() => tryOut('key')}>{trying === 'key' ? 'Trying' : 'Try a key'}</button>
+      </Row>
+      <ReleaseRow connection={connection} />
+    </section>
+  );
+}
+
+function MuMuSettings({ connection, isRunning }) {
+  const [state, setState] = useState(null); // { isInstalled, players, current }
+  const [isLooking, setIsLooking] = useState(false);
+  const look = async () => {
+    setIsLooking(true);
+    setState(await window.electronAPI.listMuMu().catch(() => ({ isInstalled: false, players: [], current: null })));
+    setIsLooking(false);
+  };
+  useEffect(() => { look(); }, []);
+  const choose = (index) => {
+    storage.setItem(MUMU_PLAYER_KEY, index);
+    look();
+  };
+
+  const player = state?.current;
+  const [title, help] = !state ? ['Looking for MuMu', '']
+    : !state.isInstalled ? ['MuMu is not installed', 'Install the MuMu player, then look again.']
+      : player?.isRunning ? ['MuMu is open', 'It may be covered or minimized while a macro or flow works in it.']
+        : ['MuMu is not open', 'Start the MuMu player, then look again.'];
+  return (
+    <section className="panel">
+      <Row title={title} help={help} wide={state?.players.length > 1}>
+        {state?.players.length > 1 && (
+          <select id="select-mumu-player" value={player?.index ?? ''} disabled={isRunning} aria-label="MuMu player" onChange={(e) => choose(e.target.value)}>
+            {state.players.map((p) => <option key={p.index} value={p.index}>{p.name}{p.isRunning ? '' : ' (not open)'}</option>)}
+          </select>
+        )}
+        <span id="mumu-state" className={`badge ${player?.isRunning ? 'good' : ''}`}>{player?.isRunning ? 'Open' : 'Not open'}</span>
+        <button id="btn-find-mumu" type="button" className="btn icon" onClick={look} disabled={isLooking} aria-label="Look for MuMu again" title="Look for MuMu again"><RefreshCw size={14} className={isLooking ? 'spin' : ''} /></button>
+      </Row>
+      <Row title="Pictures and clicks" help="Capture the pictures of a flow while this mode is on, because they have to come from MuMu itself. A click is a tap, scrolling is a swipe, and Esc is the back button. There is no right click." />
+      <ReleaseRow connection={connection} />
+    </section>
   );
 }
 
@@ -92,9 +192,7 @@ function BoardSettings({ connection, telemetry, onConnect, onDisconnect }) {
       <Row title="Bluetooth" help='The board appears as "Logitech MX Keys Wireless" in the Bluetooth settings of the PC that gets the keys.'>
         <span className={`badge ${connection.isReady && telemetry.ble ? 'good' : ''}`}>{connection.isReady && telemetry.ble ? 'Paired' : 'Not paired'}</span>
       </Row>
-      <Row title="A key seems stuck" help="Lets go of every key the board is holding.">
-        <button id="btn-unstick" type="button" className="btn" disabled={!connection.isReady} onClick={() => serialManager.unstickKeys()}>Release all keys</button>
-      </Row>
+      <ReleaseRow connection={connection} />
     </section>
   );
 }
@@ -193,29 +291,56 @@ function GuardSettings() {
   );
 }
 
-export function SettingsView({ connection, telemetry, autoStopMinutes, onAutoStopChange, onConnectHardware, onDisconnect, onExportAll, onImport }) {
+export function SettingsView({ connection, telemetry, autoStopMinutes, onAutoStopChange, onConnectHardware, onDisconnect, onModeChange, onExportAll, onImport }) {
   const [version, setVersion] = useState('');
   const scale = useUiScale();
-  const isRunning = telemetry.state === 'run' || telemetry.state === 'pause';
+  const isRunning = ['run', 'pause', 'live'].includes(telemetry.state);
+  const { mode } = connection;
 
   useEffect(() => { window.electronAPI?.getVersion?.().then(setVersion).catch(() => {}); }, []);
 
   return (
     <div className="page">
-      <h2 className="group-title">Board</h2>
-      <BoardSettings connection={connection} telemetry={telemetry} onConnect={onConnectHardware} onDisconnect={onDisconnect} />
+      {window.electronAPI && (
+        <>
+          <h2 className="group-title">What presses the keys</h2>
+          <ModeSettings mode={mode} isRunning={isRunning} onChange={onModeChange} />
+        </>
+      )}
+
+      {mode === 'board' && (
+        <>
+          <h2 className="group-title">Board</h2>
+          <BoardSettings connection={connection} telemetry={telemetry} onConnect={onConnectHardware} onDisconnect={onDisconnect} />
+        </>
+      )}
+      {mode === 'pc' && <section className="panel"><ReleaseRow connection={connection} /></section>}
+      {mode === 'window' && (
+        <>
+          <h2 className="group-title">In the background</h2>
+          <BackgroundSettings connection={connection} isRunning={isRunning} />
+        </>
+      )}
+      {mode === 'mumu' && (
+        <>
+          <h2 className="group-title">MuMu player</h2>
+          <MuMuSettings connection={connection} isRunning={isRunning} />
+        </>
+      )}
 
       <h2 className="group-title">Hotkeys</h2>
       <HotkeySettings isRunning={isRunning} />
 
       <h2 className="group-title">Stopping by itself</h2>
-      <GuardSettings />
+      {!isHiddenMode(mode) && <GuardSettings />}
       <section className="panel">
         <Row title="Auto-stop" help="Stops a macro that has run this long. 0 means never.">
           <NumberField id="input-auto-stop" min={0} max={1440} value={autoStopMinutes} onCommit={onAutoStopChange} aria-label="Minutes until auto-stop" /> <span className="muted">minutes</span>
         </Row>
-        <Row title="The board also protects itself" help="It stops if this app goes silent for 2 seconds, or when you press its BOOT button." />
-        <Row title="Playing online" help="Many online games ban accounts that use macros. Close this app before you play them." />
+        {mode === 'board'
+          ? <Row title="The board also protects itself" help="It stops if this app goes silent for 2 seconds, or when you press its BOOT button." />
+          : <Row title="If this app hangs or crashes" help="Everything stops within 2 seconds, and no key stays pressed." />}
+        <Row title="Playing online" help={`Many online games ban accounts that use macros. Close this app before you play them.${mode === 'board' ? '' : ' Without the board, competitive online games are refused.'}`} />
       </section>
 
       {window.electronAPI && (

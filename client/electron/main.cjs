@@ -6,7 +6,9 @@ const { spawn, execFile } = require('child_process');
 const { createStore } = require('./store.cjs');
 const { SerialLink, listPorts } = require('./serial.cjs');
 const { stopVariants } = require('./stopKeys.cjs');
-const { createFinder } = require('./finder.cjs');
+const { createFinder, COMPETITIVE_GAMES } = require('./finder.cjs');
+const { VirtualLink, isVirtual } = require('./virtual.cjs');
+const { createMuMu } = require('./mumu.cjs');
 
 const APP_NAME = 'Macro Control Center';
 const DEV_URL = 'http://127.0.0.1:5189';
@@ -52,16 +54,23 @@ function broadcastToWindows(channel, data) {
   sendTo(overlayWindow, channel, data);
 }
 
-// --- Serial link ---
+// --- Who presses the keys: the ESP32, or VirtualBoard.exe in its place ---
+const INPUT_MODE_KEY = 'macro_control_input_mode'; // 'board' | 'pc' | 'window' | 'mumu'
+const MUMU_PLAYER_KEY = 'macro_control_mumu_player';
+const mumu = createMuMu({ getChosen: () => store.get(MUMU_PLAYER_KEY) });
+
 let lastSerialStatus = { connected: false };
 let hasBluetooth = false;
 
+// In these two modes the keys arrive in Windows itself, as if someone pressed them
+const pressesRealKeys = () => link === serial || link.mode === 'pc';
+
 // Without power or Bluetooth the board cannot release what it was holding, so do it here
 function letGoIfActive() {
-  if (isBoardActive) finder?.letGo();
+  if (isBoardActive && pressesRealKeys()) finder?.letGo();
 }
 
-const serial = new SerialLink({
+const linkEvents = {
   onData: (line) => {
     if (line.startsWith('STAT:')) {
       const hadBluetooth = hasBluetooth;
@@ -80,7 +89,25 @@ const serial = new SerialLink({
     }
     broadcastToWindows('serial:status', status);
   }
-});
+};
+const serial = new SerialLink(linkEvents);
+const virtual = new VirtualLink({ ...linkEvents, mumu, blocked: COMPETITIVE_GAMES });
+let link = serial; // the one in use, never both
+
+async function connectLink(port) {
+  const next = isVirtual(port) ? virtual : serial;
+  if (next !== link) {
+    await link.disconnect();
+    link = next;
+  }
+  return link.connect(port);
+}
+
+// Straight to whoever presses the keys, without waiting for the UI
+function stopNow() {
+  serial.stopNow();
+  virtual.stopNow();
+}
 
 // --- Focus monitor (Win32 foreground window events from FocusMonitor.exe) ---
 let focusMonitorProcess = null;
@@ -375,7 +402,7 @@ function createWindow() {
 
   const failSafeStop = (reason) => {
     console.error(`[Electron] ${reason} - stopping the macro`);
-    serial.stopNow();
+    stopNow();
     // The page can no longer answer the "unsaved changes" question
     hasUnsavedChanges = false;
   };
@@ -415,7 +442,7 @@ function handleShortcut(action) {
   const now = Date.now();
   // The kill switch is never debounced and never waits for the UI
   if (action === 'EMERGENCY_STOP') {
-    serial.stopNow();
+    stopNow();
   } else if (now - (lastActionTimestamps[action] || 0) < SHORTCUT_DEBOUNCE_MS) {
     return;
   }
@@ -437,7 +464,7 @@ function setBoardActive(isActive) {
 function applyExtraStopKeys() {
   for (const accelerator of extraStopKeys) globalShortcut.unregister(accelerator);
   extraStopKeys = [];
-  if (!isBoardActive || !shortcutsRegistered) return;
+  if (!isBoardActive || !pressesRealKeys() || !shortcutsRegistered) return;
   const { emergencyStop, toggleRun, togglePause } = configuredShortcuts;
   for (const accelerator of stopVariants(normalizeAccelerator(emergencyStop), [toggleRun, togglePause].map(normalizeAccelerator))) {
     try {
@@ -496,15 +523,20 @@ ipcMain.handle('serial:connect', (event, portPath) => {
   if (!portPath || typeof portPath !== 'string') {
     return { success: false, error: 'No serial port selected' };
   }
-  return serial.connect(portPath).catch((err) => ({ success: false, error: err.message }));
+  return connectLink(portPath).catch((err) => ({ success: false, error: err.message }));
 });
 ipcMain.handle('serial:disconnect', async () => {
-  await serial.disconnect();
+  await link.disconnect();
   return { success: true };
 });
-ipcMain.handle('serial:send', (event, packet) => serial.send(String(packet)));
+ipcMain.handle('serial:send', (event, packet) => link.send(String(packet)));
 ipcMain.handle('serial:list-ports', () => listPorts());
 ipcMain.handle('serial:status', () => lastSerialStatus);
+ipcMain.handle('mumu:list', async () => {
+  const answer = await mumu.list();
+  virtual.aim().catch(() => {});
+  return answer;
+});
 
 ipcMain.handle('window:minimize', () => { if (isAlive(mainWindow)) mainWindow.minimize(); });
 ipcMain.handle('window:maximize', () => {
@@ -531,7 +563,7 @@ ipcMain.handle('overlay:toggle', () => {
 const OVERLAY_COMMANDS = new Set(['PAUSE', 'RESUME', 'STOP', 'UNSTICK']);
 ipcMain.handle('overlay:send-command', (event, cmd) => {
   if (!OVERLAY_COMMANDS.has(cmd)) return;
-  if (cmd === 'STOP') serial.stopNow();
+  if (cmd === 'STOP') stopNow();
   sendTo(mainWindow, 'overlay:command', cmd);
 });
 
@@ -592,6 +624,11 @@ if (isFirstInstance) {
       imagesDir: path.join(app.getPath('userData'), 'images'),
       isOwnProcess,
       hideOverlayFromCapture,
+      // Where flows look: at the screen, into one window from behind, or into MuMu
+      getSource: () => {
+        const mode = store.get(INPUT_MODE_KEY);
+        return mode === 'mumu' ? mumu.source() : mode === 'window' ? { via: 'window' } : {};
+      },
       returnToApp: () => {
         if (!isAlive(mainWindow)) return;
         mainWindow.show();
@@ -616,5 +653,5 @@ app.on('will-quit', (event) => {
   stopFocusMonitor();
   finder?.close();
   const giveUp = new Promise((resolve) => setTimeout(resolve, 2500));
-  Promise.race([serial.disconnect(), giveUp]).finally(() => app.exit(0));
+  Promise.race([Promise.all([serial.disconnect(), virtual.disconnect()]), giveUp]).finally(() => app.exit(0));
 });

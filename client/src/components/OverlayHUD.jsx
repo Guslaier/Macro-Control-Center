@@ -3,6 +3,7 @@ import { Pause, Play, RotateCcw, Square, X } from 'lucide-react';
 import { serialManager } from '../services/serialManager.js';
 import { profileStorage } from '../services/profileStorage.js';
 import { focusGuardService } from '../services/focusGuardService.js';
+import { isHiddenMode, modeInfo } from '../services/inputMode.js';
 import { Switch } from './ui';
 import { WindowPicker } from './WindowPicker';
 
@@ -20,6 +21,7 @@ export function OverlayHUD() {
   const [profile, setProfile] = useState(getTargetProfile);
   const [focusWindow, setFocusWindow] = useState({ process: '', title: '', isSelf: false });
   const [flow, setFlow] = useState(null); // the running flow, as told by the main window
+  const [mode, setMode] = useState(serialManager.mode);
 
   useEffect(() => {
     const api = window.electronAPI;
@@ -27,6 +29,7 @@ export function OverlayHUD() {
     api?.getFocusedWindow().then(showFocus).catch(() => {});
     const unsubs = [
       serialManager.onTelemetry(setTelemetry),
+      serialManager.onConnectionChange((connection) => setMode(connection.mode)),
       focusGuardService.subscribe(setGuard),
       profileStorage.onChange(() => setProfile(getTargetProfile())),
       api?.onMessage((message) => {
@@ -44,7 +47,7 @@ export function OverlayHUD() {
   const stepCount = profile?.steps.length || 0;
   const step = isActive ? telemetry.step : 0;
   const mood = isRunning ? 'running' : isPaused ? 'paused' : 'ready';
-  const text = guard.isAutoPaused ? 'Paused, window left' : isRunning ? 'Running' : isPaused ? 'Paused' : 'Stopped';
+  const text = guard.isAutoPaused && !isHiddenMode(mode) ? 'Paused, window left' : isRunning ? 'Running' : isPaused ? 'Paused' : 'Stopped';
 
   const stop = () => {
     sendToMainWindow('STOP');
@@ -68,7 +71,7 @@ export function OverlayHUD() {
           </button>
           <button id="hud-stop" type="button" className="btn stop" onClick={stop} title="Stop the flow and hide this panel"><Square size={11} fill="currentColor" /> Stop</button>
         </div>
-        <div className="hud-guard"><span id="hud-flow-text" className="ellipsis small muted">{flow.mode === 'away' ? `Open ${flow.process} to go on` : flow.text}</span></div>
+        <div className="hud-guard"><span id="hud-flow-text" className="ellipsis small muted">{flow.mode === 'away' ? `Open ${mode === 'mumu' ? 'MuMu' : flow.process} to go on` : flow.text}</span></div>
       </div>
     );
   }
@@ -91,10 +94,14 @@ export function OverlayHUD() {
         <button id="hud-stop" type="button" className="btn stop" onClick={stop} title="Stop the macro and hide this panel"><Square size={11} fill="currentColor" /> Stop</button>
       </div>
       <div className="hud-guard">
-        <Switch id="hud-guard" checked={guard.enabled} onChange={(on) => focusGuardService.setEnabled(on)} label="Pause when I leave the window" />
-        {guard.enabled
-          ? <WindowPicker id="hud-window" target={guard.target} extra={focusWindow.isSelf ? '' : focusWindow.process} />
-          : <label htmlFor="hud-guard">Pause when I leave the window</label>}
+        {isHiddenMode(mode) ? <span id="hud-mode" className="ellipsis small muted">{modeInfo(mode).name}, your own mouse stays free</span> : (
+          <>
+            <Switch id="hud-guard" checked={guard.enabled} onChange={(on) => focusGuardService.setEnabled(on)} label="Pause when I leave the window" />
+            {guard.enabled
+              ? <WindowPicker id="hud-window" target={guard.target} extra={focusWindow.isSelf ? '' : focusWindow.process} />
+              : <label htmlFor="hud-guard">Pause when I leave the window</label>}
+          </>
+        )}
       </div>
     </div>
   );

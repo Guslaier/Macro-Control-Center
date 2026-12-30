@@ -19,8 +19,10 @@ const COMPETITIVE_GAMES = /^(valorant|cs2$|csgo$|overwatch|r5apex|fortnite|leagu
 
 const MESSAGES = {
   NO_WINDOW: 'The window was not found. Open the program first.',
+  MINIMIZED: 'The window is minimized. Open it again. Other windows may cover it.',
+  NO_PLAYER: 'MuMu is not open. Start the MuMu player first.',
   NOT_FRONT: 'The window is not in front.',
-  OTHER_SIZE: 'The screen scale changed since the picture was captured. Press Test on the block and choose the right place once.',
+  OTHER_SIZE: 'The screen scale or the MuMu resolution changed since the picture was captured. Press Test on the block and choose the right place once.',
   BAD_PICTURE: 'A picture of this flow is missing or damaged. Capture it again.',
   BAD_AREA: 'The search area is too small.',
   PLAIN: 'There is nothing to recognize here. Include an edge, an icon or some text. If the whole window is black, switch the game to borderless window.',
@@ -33,7 +35,7 @@ const MESSAGES = {
 
 const failure = (code, detail) => Object.assign(new Error(MESSAGES[code] || detail || MESSAGES.FAILED), { code });
 
-function createFinder({ imagesDir, isOwnProcess, hideOverlayFromCapture, returnToApp }) {
+function createFinder({ imagesDir, isOwnProcess, hideOverlayFromCapture, returnToApp, getSource }) {
   let child = null;
   let nextId = 1;
   let isClosed = false;
@@ -90,6 +92,25 @@ function createFinder({ imagesDir, isOwnProcess, hideOverlayFromCapture, returnT
     });
   }
 
+  // What every look at a window needs to know
+  const lookAt = async (process) => {
+    const source = await getSource();
+    if (source.via === 'mumu') return { ...source, process: 'MuMu' };
+    return { ...source, process: checkProcess(process) };
+  };
+
+  // A window that is covered or off the screen, and a MuMu player, get their picker in the middle
+  function boundsFor(at, via) {
+    const bounds = screen.screenToDipRect(null, { x: at.x, y: at.y, width: at.w, height: at.h });
+    const { workArea: a } = screen.getDisplayMatching(bounds);
+    const isInside = bounds.x >= a.x && bounds.y >= a.y && bounds.x + bounds.width <= a.x + a.width && bounds.y + bounds.height <= a.y + a.height;
+    if (!via || (via === 'window' && isInside)) return bounds;
+    const fit = Math.min(1, (a.width - 40) / bounds.width, (a.height - 40) / bounds.height);
+    const width = Math.round(bounds.width * fit);
+    const height = Math.round(bounds.height * fit);
+    return { x: Math.round(a.x + (a.width - width) / 2), y: Math.round(a.y + (a.height - height) / 2), width, height };
+  }
+
   function checkProcess(name) {
     if (typeof name !== 'string' || !name || isOwnProcess(name)) throw failure('NO_WINDOW');
     if (COMPETITIVE_GAMES.test(name)) throw failure('BLOCKED');
@@ -114,13 +135,13 @@ function createFinder({ imagesDir, isOwnProcess, hideOverlayFromCapture, returnT
 
   // --- The picker: a window exactly on top of the chosen one, showing a still image of it ---
   async function openPicker(process, view, handle) {
-    checkProcess(process);
     if (picker) throw failure('BUSY');
     picker = { win: null };
     try {
+      const target = await lookAt(process);
       hideOverlayFromCapture(true);
-      const at = await ask('freeze', { process, file: frozenFile });
-      const bounds = screen.screenToDipRect(null, { x: at.x, y: at.y, width: at.w, height: at.h });
+      const at = await ask('freeze', { ...target, file: frozenFile });
+      const bounds = boundsFor(at, target.via);
       const win = new BrowserWindow({
         ...bounds,
         frame: false,
@@ -232,8 +253,10 @@ function createFinder({ imagesDir, isOwnProcess, hideOverlayFromCapture, returnT
       return { met, chosen: Array.isArray(chosen) ? chosen : [] };
     },
 
-    find: ({ process, rules, match, area, at }) => ask('find', { process: checkProcess(process), rules: toRules(rules), match, area, at }),
-    front: ({ process }) => ask('front', { process: checkProcess(process) }),
+    find: async ({ process, rules, match, area, at }) => ask('find', { ...(await lookAt(process)), rules: toRules(rules), match, area, at }),
+    front: async ({ process }) => ask('front', await lookAt(process)),
+    /** How many pixels of the window changed since the last call with `remember` */
+    compare: async ({ process, remember }) => ask('compare', { ...(await lookAt(process)), remember: !!remember }),
     cursor: () => ask('cursor'),
     at: ({ x, y }) => ask('at', { x, y }),
 

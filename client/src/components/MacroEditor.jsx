@@ -365,7 +365,7 @@ export function MacroEditor({
       e.stopPropagation();
       const key = resolveKeyFromEvent(e);
       if (!key.code) {
-        toast('warning', 'The board cannot send that key.');
+        toast('warning', 'That key cannot be sent.');
         return;
       }
       editStep(capturingIdx, { key: key.id });

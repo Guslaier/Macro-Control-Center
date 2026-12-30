@@ -1,6 +1,7 @@
-// The one flow that can run at a time, connected to the real screen and the real board.
+// The one flow that can run at a time, connected to the real screen and to whoever presses the keys.
 import { FlowEnd, FlowRunner } from './flowRunner.js';
 import { serialManager } from './serialManager.js';
+import { isHiddenMode } from './inputMode.js';
 
 const MAX_LOG = 300;
 const api = () => window.electronAPI?.flow;
@@ -12,7 +13,7 @@ async function ask(name, query) {
   return answer.result;
 }
 
-const eyes = {
+const screenEyes = {
   front: (process) => ask('front', { process }),
   find: (query) => ask('find', query),
   cursor: () => ask('cursor'),
@@ -34,6 +35,36 @@ const boardHands = {
 const nothing = async () => {};
 const dryHands = { isDry: true, start: nothing, key: nothing, move: nothing, button: nothing, wheel: nothing, release: nothing, stop: nothing };
 
+// Without a board the mouse can be put exactly where it should be
+const exactHands = (flow, mouse) => ({
+  ...boardHands,
+  start: async () => {
+    await serialManager.aim(flow.process);
+    must(await serialManager.startLive());
+  },
+  moveTo: async (x, y) => {
+    must(await serialManager.live('MOVETO', x, y));
+    Object.assign(mouse, { x, y });
+  }
+});
+
+// The second mouse is not the one Windows knows, and nothing can be in its way
+const hiddenEyes = (mouse) => {
+  let window = null;
+  return {
+    ...screenEyes,
+    front: async (process) => (window = await screenEyes.front(process)),
+    cursor: async () => (mouse.x === undefined ? { x: Math.round(window.x + window.w / 2), y: Math.round(window.y + window.h / 2) } : { ...mouse }),
+    at: async (x, y) => {
+      const isInside = x >= window.x && y >= window.y && x < window.x + window.w && y < window.y + window.h;
+      return isInside ? { process: window.process } : { process: '', isOutside: true };
+    }
+  };
+};
+
+/** MuMu has no window to choose, so a flow without one can run there too */
+export const flowForMode = (flow, mode) => (mode === 'mumu' ? { ...flow, process: 'MuMu' } : flow);
+
 const IDLE = { isActive: false, isDry: false, flowId: null, name: '', mode: 'idle', blockId: null, round: 0, startedAt: 0 };
 
 class FlowControl {
@@ -44,7 +75,7 @@ class FlowControl {
     this.listeners = new Set();
     // The BOOT button, the kill switch, the safety stop and a pulled cable all end live mode
     serialManager.onTelemetry(({ state }) => {
-      if (this.isLive && state !== 'live') this.runner?.stop('The board stopped.', false);
+      if (this.isLive && state !== 'live') this.runner?.stop(`${serialManager.who} stopped.`, false);
       this.isLive = state === 'live';
     });
   }
@@ -70,9 +101,12 @@ class FlowControl {
   /** Resolves when the flow has ended: { ok, text } */
   async start(flow, { profiles, isDry = false }) {
     if (this.runner) return { ok: false, text: 'A flow is already running.' };
+    const { mode } = serialManager;
+    const mouse = {};
+    const toRun = flowForMode(flow, mode);
     this.runner = new FlowRunner({
-      eyes,
-      hands: isDry ? dryHands : boardHands,
+      eyes: isHiddenMode(mode) ? hiddenEyes(mouse) : screenEyes,
+      hands: isDry ? dryHands : mode === 'board' ? boardHands : exactHands(toRun, mouse),
       profiles,
       onLog: (entry) => this.log(entry),
       onChange: (change) => {
@@ -85,7 +119,7 @@ class FlowControl {
     this.log({ type: 'start', text: isDry ? 'Trying it out. Nothing is really pressed or clicked.' : 'Started.', blockId: null });
     api().setRunning(true);
     try {
-      return await this.runner.run(flow);
+      return await this.runner.run(toRun);
     } finally {
       this.runner = null;
       this.state = IDLE;

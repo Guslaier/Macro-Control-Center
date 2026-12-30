@@ -16,6 +16,7 @@ import { flowStorage } from './services/flowStorage.js';
 import { analyzeFlow } from './services/flowModel.js';
 import { shortcutSettings, shortcutFromEvent } from './services/shortcutSettings.js';
 import { focusGuardService } from './services/focusGuardService.js';
+import { isHiddenMode, modeInfo } from './services/inputMode.js';
 import { storage } from './services/storage.js';
 import { askConfirm, toast } from './services/uiBus.js';
 import { stepUiScale } from './services/uiScale.js';
@@ -53,7 +54,7 @@ export function App() {
   const session = useRunSession(telemetry);
   const flowStore = useFlows();
   const [flowRun, setFlowRun] = useState({ state: flowControl.state, lines: flowControl.lines });
-  const flowProblems = useMemo(() => analyzeFlow(flowStore.flow, { profiles }), [flowStore.flow, profiles]);
+  const flowProblems = useMemo(() => analyzeFlow(flowStore.flow, { profiles, mode: connection.mode }), [flowStore.flow, profiles, connection.mode]);
 
   const targetProfile = profiles.find((p) => p.id === targetProfileId) || profiles[0];
   const editorProfile = profiles.find((p) => p.id === editorProfileId) || profiles[0];
@@ -79,7 +80,7 @@ export function App() {
         if (!profile || profile.steps.length === 0) return;
         if (serialManager.isActive()) await serialManager.stopAndWait();
         const res = await serialManager.syncProfile(profile);
-        if (res.ok) serialManager.addLog('SYSTEM', `"${profile.name}" is loaded on the board.`);
+        if (res.ok) serialManager.addLog('SYSTEM', `"${profile.name}" is loaded.`);
         else toast('error', `"${profile.name}" was not loaded: ${res.error}`);
       }),
       storage.onError((message) => toast('error', `Could not save: ${message}`))
@@ -114,8 +115,8 @@ export function App() {
     const start = startRef.current;
     if (start.busy || flowControl.state.isActive) return;
     if (!serialManager.isReady) {
-      toast('error', serialManager.isConnected
-        ? 'The board has not answered yet. Wait a moment and try again.'
+      toast('error', serialManager.isConnected || !serialManager.isBoard
+        ? `${serialManager.who} has not answered yet. Wait a moment and try again.`
         : 'Connect the ESP32 first.');
       return;
     }
@@ -131,7 +132,7 @@ export function App() {
       }
       if (start.cancelled) return;
       focusGuardService.clearAutoPause();
-      await serialManager.sendCommand('RUN');
+      await serialManager.run();
     } finally {
       start.busy = false;
     }
@@ -148,7 +149,7 @@ export function App() {
       toast('error', 'Stop the running macro first.');
       return;
     }
-    const [problem] = analyzeFlow(flow, { profiles: macros });
+    const [problem] = analyzeFlow(flow, { profiles: macros, mode: serialManager.mode });
     if (problem) {
       toast('error', problem.text);
       return;
@@ -243,6 +244,7 @@ export function App() {
       sent = isAutoPaused;
     });
     const unsubFocus = api.onFocusChanged((focus) => {
+      if (isHiddenMode(serialManager.mode)) return; // the window does not have to be in front
       const action = focusGuardService.evaluateFocusChange(focus, latest.current.telemetry.state);
       if (action === 'PAUSE') {
         serialManager.addLog('SYSTEM', `[FOCUS GUARD] Switched to "${focus.process}". Macro paused.`);
@@ -331,7 +333,7 @@ export function App() {
     if (!serialManager.isReady || profile.steps.length === 0) return;
     const res = await serialManager.syncProfile(profile);
     if (!res.ok) toast('error', `"${profile.name}" was not loaded: ${res.error}`);
-    else if (!res.unchanged) toast('success', `"${profile.name}" is loaded on the board.`);
+    else if (!res.unchanged) toast('success', serialManager.isBoard ? `"${profile.name}" is loaded on the board.` : `"${profile.name}" is ready to run.`);
   };
 
   const switchTarget = async (profile) => {
@@ -344,7 +346,7 @@ export function App() {
       if (!confirmed) return false;
       startRef.current.cancelled = true;
       if (!(await serialManager.stopAndWait())) {
-        toast('error', 'The board did not stop, so the macro was not switched.');
+        toast('error', `${serialManager.who} did not stop, so the macro was not switched.`);
         return false;
       }
     }
@@ -457,6 +459,12 @@ export function App() {
     return ok;
   };
 
+  const handleModeChange = async (mode) => {
+    if (flowControl.state.isActive || serialManager.isActive()) handleStop();
+    await serialManager.setMode(mode);
+    toast('success', `Now in use: ${modeInfo(mode).name}.`);
+  };
+
   return (
     <div className="app-shell">
       <TitleBar currentTab={currentTab} onSelectTab={setCurrentTab} connection={connection} telemetry={telemetry} hasUnsavedEdits={hasUnsavedEdits} />
@@ -477,6 +485,8 @@ export function App() {
             onEditProfile={openInEditor}
             onCreateProfile={createAndOpen}
             onConnectHardware={handleConnectHardware}
+            onUsePc={() => handleModeChange('pc')}
+            onOpenSettings={() => setCurrentTab('settings')}
           />
         )}
 
@@ -523,6 +533,7 @@ export function App() {
             onAutoStopChange={handleAutoStopChange}
             onConnectHardware={handleConnectHardware}
             onDisconnect={() => serialManager.disconnect()}
+            onModeChange={handleModeChange}
             onExportAll={handleExportAll}
             onImport={handleImport}
           />

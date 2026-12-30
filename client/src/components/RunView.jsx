@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { AlertTriangle, ChevronRight, Pencil, Plus, Usb } from 'lucide-react';
 import { estimateLoopMs, formatClock, formatDuration } from '../services/macroModel.js';
+import { isHiddenMode } from '../services/inputMode.js';
 import { toast } from '../services/uiBus.js';
 import { MacroSequence } from './MacroSequence';
 
@@ -11,7 +12,22 @@ export function describeRepeat(profile) {
   return profile.loopMode === 'count' ? `repeats ${plural(profile.targetLoops, 'time')}` : 'repeats until stopped';
 }
 
-function OfflineNotice({ connection, onConnect }) {
+/** Without a board: says when there is no window or player to work in */
+function TargetNotice({ connection, onOpenSettings }) {
+  const { mode, windowTarget } = connection;
+  const [title, text] = mode === 'mumu' ? ['MuMu is not open', 'Start the MuMu player. It may be covered or minimized afterwards.']
+    : !windowTarget ? ['No window chosen', 'Choose the window your macros should work in.']
+      : [`${windowTarget} is not open`, 'Open it, and do not minimize it. Other windows may cover it.'];
+  return (
+    <div className="notice" id="banner-target">
+      <AlertTriangle size={17} />
+      <div><strong>{title}</strong>{text}</div>
+      <button type="button" className="btn" onClick={onOpenSettings}>Settings</button>
+    </div>
+  );
+}
+
+function OfflineNotice({ connection, onConnect, onUsePc }) {
   const text = connection.isConnected
     ? `${connection.port} is open. Waiting for the board to answer.`
     : connection.isReconnecting
@@ -22,7 +38,10 @@ function OfflineNotice({ connection, onConnect }) {
       <Usb size={17} />
       <div><strong>{connection.isConnected ? 'The board is starting' : 'The board is not connected'}</strong>{text}</div>
       {!connection.isConnected && (
-        <button id="btn-dash-connect-hardware" type="button" className="btn" onClick={() => onConnect()}>Connect</button>
+        <>
+          {window.electronAPI && <button id="btn-use-pc" type="button" className="btn quiet" onClick={onUsePc} title="Windows presses the keys and moves your mouse. You can change it back in Settings.">Use this PC instead</button>}
+          <button id="btn-dash-connect-hardware" type="button" className="btn" onClick={() => onConnect()}>Connect</button>
+        </>
       )}
     </div>
   );
@@ -32,7 +51,7 @@ function Stat({ id, label, children }) {
   return <div className="stat"><dt>{label}</dt><dd id={id}>{children}</dd></div>;
 }
 
-function BoardLog({ logs, onClear }) {
+function BoardLog({ logs, onClear, title }) {
   const [showStatus, setShowStatus] = useState(false);
   const [open, setOpen] = useState(false);
   const boxRef = useRef(null);
@@ -65,11 +84,11 @@ function BoardLog({ logs, onClear }) {
   return (
     <details className="panel log" id="board-log" onToggle={(e) => setOpen(e.currentTarget.open)}>
       <summary>
-        <ChevronRight size={14} /> <h2>Board log</h2>
+        <ChevronRight size={14} /> <h2>{title}</h2>
         <span className="log-last ellipsis">{open ? '' : visible[visible.length - 1]?.text}</span>
       </summary>
       <div className="log-tools">
-        <label title="Also show the status line the board sends every second">
+        <label title="Also show the status line that arrives every second">
           <input id="toggle-status-logs" type="checkbox" checked={showStatus} onChange={(e) => setShowStatus(e.target.checked)} /> Show status lines
         </label>
         <button id="btn-save-logs" type="button" className="btn quiet" onClick={save} disabled={visible.length === 0}>Save as file</button>
@@ -95,7 +114,7 @@ function BoardLog({ logs, onClear }) {
 
 export function RunView({
   telemetry, connection, session, autoStopMinutes, problems, logs, onClearLogs,
-  profile, profiles, onSelectProfile, onEditProfile, onCreateProfile, onConnectHardware
+  profile, profiles, onSelectProfile, onEditProfile, onCreateProfile, onConnectHardware, onUsePc, onOpenSettings
 }) {
   const isActive = telemetry.state === 'run' || telemetry.state === 'pause';
   const stepCount = profile.steps.length;
@@ -106,7 +125,8 @@ export function RunView({
 
   return (
     <div className="page">
-      {!connection.isReady && <OfflineNotice connection={connection} onConnect={onConnectHardware} />}
+      {!connection.isReady && connection.mode === 'board' && <OfflineNotice connection={connection} onConnect={onConnectHardware} onUsePc={onUsePc} />}
+      {connection.isReady && isHiddenMode(connection.mode) && !telemetry.ble && <TargetNotice connection={connection} onOpenSettings={onOpenSettings} />}
       {stepCount > 0 && problems.errors.length > 0 && (
         <div className="notice error" id="banner-macro-error"><AlertTriangle size={15} /> <span>{problems.errors[0]}</span></div>
       )}
@@ -159,7 +179,7 @@ export function RunView({
         </div>
       </section>
 
-      <BoardLog logs={logs} onClear={onClearLogs} />
+      <BoardLog logs={logs} onClear={onClearLogs} title={connection.mode === 'board' ? 'Board log' : 'Log'} />
     </div>
   );
 }
