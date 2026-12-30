@@ -1,18 +1,20 @@
 # Macro Control Center 2.2
-> **Isolated Hardware Orchestrator & Anti-Cheat Neutralized BLE Macro System**
+> **Keyboard macros that run on an ESP32 and arrive over Bluetooth**
 
 ---
 
 ## ⚡ Overview
 
-**Macro Control Center** is an isolated, hardware-level macro automation platform engineered for zero-detection gaming automation and precision workflow scripting. 
+**Macro Control Center** records, edits and runs keyboard macros. The macro itself runs on a separate ESP32 board, not on the PC that gets the keys.
+
+> **Online games:** many of them ban accounts that use macros, and running the macro on separate hardware does not prevent that. Anti-cheat software can also judge how the input behaves, not only which programs are running. Do not use this in games that forbid macros.
 
 Unlike conventional software macro utilities (e.g. AutoHotkey, Razer Synapse, Logitech G Hub) which inject code, hook system APIs, or emulate inputs at the OS driver level, this system offloads execution to an **ESP32 microcontroller** operating as an isolated **Hardware BLE HID Keyboard**.
 
-### 🛡️ Why Hardware Isolation?
-- **Zero OS Injection**: The target gaming PC receives genuine standard Bluetooth HID reports identical to an authentic physical keyboard.
-- **Kernel Anti-Cheat Neutralization**: Ring-0 anti-cheat engines (Vanguard, Easy Anti-Cheat, BattlEye, Ricochet) cannot detect synthetic input hooks because no software hooks exist on the target machine.
-- **Device Identity Spoofing**: The ESP32 spoofs a genuine **Logitech MX Keys Wireless Keyboard** (Vendor ID `0x046D`, Product ID `0xB35B`, Manufacturer `Logitech Inc.`). There are zero Espressif strings in the BLE advertisement or HID descriptor.
+### 🔌 Why a Separate Board?
+- **Nothing to Install**: The PC that gets the keys sees a standard Bluetooth keyboard, so it needs no extra software or drivers.
+- **Steady Timing**: The board times every step itself, so a busy PC does not slow the macro down.
+- **Bluetooth Name**: The board appears as **Logitech MX Keys Wireless** (Vendor ID `0x046D`, Product ID `0xB35B`). It is not a Logitech product and has no connection with Logitech.
 
 ```
 +-------------------------------------------------------------+
@@ -37,9 +39,9 @@ Unlike conventional software macro utilities (e.g. AutoHotkey, Razer Synapse, Lo
 +------------------------------|------------------------------+
                                v
 +-------------------------------------------------------------+
-|                      TARGET GAMING PC                       |
-|   Recognized as: Genuine "Logitech MX Keys Wireless"        |
-|   Anti-Cheat Status: Fully Undetected & Natural Input       |
+|                          TARGET PC                          |
+|   Appears as: "Logitech MX Keys Wireless"                   |
+|   Needs no extra software                                   |
 +-------------------------------------------------------------+
 ```
 
@@ -51,9 +53,9 @@ Unlike conventional software macro utilities (e.g. AutoHotkey, Razer Synapse, Lo
 - **FreeRTOS Dual-Core Architecture**:
   - `TaskSerial` (Core 0, Priority 2): Non-blocking serial packet parser (`[HEADER]:[PAYLOAD]\n`) & telemetry loop.
   - `TaskMacro` (Core 1, Priority 1): Real-time macro execution engine. Uses 10ms interruptible delay slices for instant stop/pause response.
-- **Humanization & Jitter Engine**:
+- **Timing Variation**:
   - Keystroke press and delay duration randomized via hardware RNG (`esp_random()`).
-  - Configurable micro-pauses (1-3s random delay every N loops) to mimic natural human breaks.
+  - Configurable micro-pauses (1-3s random delay every N loops).
 - **Memory Wear Protection**:
   - Runtime execution reads exclusively from high-speed RAM.
   - Non-volatile storage (`Preferences`) is written only when an explicit `SYNC` command is issued.
@@ -245,7 +247,7 @@ Macro Control Center/
 ├── firmware/
 │   └── esp32_macro_controller/           # ESP32 C++ Source Files
 │       ├── esp32_macro_controller.ino    # Main FreeRTOS Setup & Loop
-│       ├── BleKeyboard.cpp / .h          # Spoofed Logitech BLE HID Implementation
+│       ├── BleKeyboard.cpp / .h          # Bluetooth keyboard
 │       ├── macro_engine.h                # Step Engine & RNG Jitter Calculator
 │       ├── serial_handler.h              # Serial Packet Parser & Dispatcher
 │       ├── platformio.ini                # PlatformIO Configuration
