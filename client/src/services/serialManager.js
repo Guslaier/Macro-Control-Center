@@ -1,6 +1,6 @@
 import { storage } from './storage.js';
 import { INPUT_MODE_KEY, WINDOW_TARGET_KEY, modeInfo, portOfMode } from './inputMode.js';
-import { DEFAULT_LIMITS, analyzeProfile, buildSyncPacket } from './macroModel.js';
+import { DEFAULT_LIMITS, analyzeProfile, buildSyncPacket, usesMouse } from './macroModel.js';
 import { t } from './language.js';
 
 const SAVED_PORT_KEY = 'macro_control_target_port';
@@ -562,6 +562,7 @@ export class SerialManager {
 
   async runSync(profile) {
     if (!this.isReady) return { ok: false, error: this.isBoard ? t('The board is not connected.') : t('The macro player is not running.') };
+    if (usesMouse(profile)) return { ok: false, error: t('Macros with mouse steps are not kept on the board.') };
     if (this.isSynced(profile)) return { ok: true, unchanged: true };
     if (this.isActive()) return { ok: false, error: this.textOf('BUSY') };
     const check = analyzeProfile(profile, this.limits);
@@ -585,7 +586,7 @@ export class SerialManager {
   /** Switches the board to live mode. Nothing is written to its flash. Resolves to { ok, error }. */
   async startLive() {
     if (!this.isReady) return { ok: false, error: this.isBoard ? t('Connect the ESP32 first.') : t('The macro player is not running.') };
-    if (!this.limits.live) return { ok: false, error: t('The board needs firmware 2.2.0 or newer to run flows.') };
+    if (!this.limits.live) return { ok: false, error: t('The board needs firmware 2.2.0 or newer for flows and mouse steps.') };
     if (this.isActive() || this.pendingLive) return { ok: false, error: this.textOf('BUSY') };
     await this.syncQueue; // a macro may still be on its way to the board
     const done = new Promise((resolve) => {

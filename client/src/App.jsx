@@ -12,6 +12,7 @@ import { useRunSession } from './hooks/useRunSession.js';
 import { serialManager } from './services/serialManager.js';
 import { BACKUP_TYPE, downloadJson, profileStorage } from './services/profileStorage.js';
 import { flowControl } from './services/flowControl.js';
+import { macroControl } from './services/macroControl.js';
 import { flowStorage } from './services/flowStorage.js';
 import { analyzeFlow } from './services/flowModel.js';
 import { runTarget } from './services/runTarget.js';
@@ -21,7 +22,7 @@ import { isHiddenMode, modeInfo } from './services/inputMode.js';
 import { storage } from './services/storage.js';
 import { askConfirm, toast } from './services/uiBus.js';
 import { stepUiScale } from './services/uiScale.js';
-import { analyzeProfile, formatDuration } from './services/macroModel.js';
+import { analyzeProfile, formatDuration, usesMouse } from './services/macroModel.js';
 import { t, useLanguage } from './services/language.js';
 
 const AUTO_STOP_KEY = 'macro_control_auto_stop_minutes';
@@ -31,6 +32,17 @@ const MAX_STATUS_LOGS = 60;
 const api = typeof window !== 'undefined' ? window.electronAPI : undefined;
 const ZOOM_KEYS = { Equal: 1, NumpadAdd: 1, Minus: -1, NumpadSubtract: -1, Digit0: 0, Numpad0: 0 };
 const isActiveState = (state) => state === 'run' || state === 'pause';
+
+/** The app itself plays a macro with mouse steps. On screen it looks like one that runs on the board. */
+const withLiveMacro = (board, { isActive, mode, step, round }) => {
+  if (isActive) return { ...board, state: mode === 'pause' ? 'pause' : 'run', isAway: mode === 'away', step, loop: round - 1 };
+  return round && !isActiveState(board.state) ? { ...board, loop: round - 1 } : board;
+};
+const sendToMacro = (command) => {
+  if (!macroControl.state.isActive) serialManager.sendCommand(command);
+  else if (command === 'PAUSE') macroControl.pause();
+  else macroControl.resume();
+};
 
 // Status lines arrive every second. Cap them on their own so they never push out real events.
 function appendLog(logs, entry) {
@@ -47,7 +59,9 @@ export function App() {
   const [profiles, setProfiles] = useState(() => profileStorage.getProfiles());
   const [targetProfileId, setTargetProfileId] = useState(() => profileStorage.getActiveProfileId());
   const [editorProfileId, setEditorProfileId] = useState(targetProfileId);
-  const [telemetry, setTelemetry] = useState(serialManager.telemetry);
+  const [board, setBoard] = useState(serialManager.telemetry);
+  const [liveMacro, setLiveMacro] = useState(macroControl.state);
+  const telemetry = useMemo(() => withLiveMacro(board, liveMacro), [board, liveMacro]);
   const [connection, setConnection] = useState(() => serialManager.getConnection());
   const [logs, setLogs] = useState([]);
   const [autoStopMinutes, setAutoStopMinutes] = useState(() => Number(storage.getItem(AUTO_STOP_KEY)) || 0);
@@ -75,16 +89,17 @@ export function App() {
   // --- Hardware and system events ---
   useEffect(() => {
     const unsubs = [
-      serialManager.onTelemetry(setTelemetry),
+      serialManager.onTelemetry(setBoard),
+      macroControl.subscribe(setLiveMacro),
       serialManager.onConnectionChange(setConnection),
       serialManager.onLog((entry) => {
         setLogs((prev) => appendLog(prev, entry));
         if (entry.notify) toast(entry.type === 'ERR' ? 'error' : 'info', entry.text);
       }),
-      // The board is up: make sure it holds the macro that Start runs. Flows are not kept on the board.
+      // The board is up: make sure it holds the macro that Start runs. Flows and mouse steps are not kept there.
       serialManager.onReady(async () => {
         const { targetProfile: profile, runFlow: chosenFlow } = latest.current;
-        if (chosenFlow || !profile || profile.steps.length === 0) return;
+        if (chosenFlow || !profile || profile.steps.length === 0 || usesMouse(profile)) return;
         if (serialManager.isActive()) await serialManager.stopAndWait();
         const res = await serialManager.syncProfile(profile);
         if (res.ok) serialManager.addLog('SYSTEM', t('"{0}" is loaded.', profile.name));
@@ -115,12 +130,30 @@ export function App() {
     const { isActive, isDry } = flowControl.state;
     if (isActive) flowControl.stop();
     if (isActive && isDry) return true;
+    macroControl.stop();
     return serialManager.sendCommand('STOP');
   }, []);
 
+  /** The app plays these itself, and nothing is written to the board */
+  const playMouseMacro = async (profile) => {
+    const [problem] = analyzeProfile(profile, serialManager.limits, serialManager.mode).errors;
+    if (problem) {
+      toast('error', problem);
+      return;
+    }
+    startRef.current.cancelled = false;
+    focusGuardService.clearAutoPause();
+    const result = await macroControl.start(profile);
+    if (!result.ok) toast('error', `"${profile.name}": ${result.text}`);
+    else if (result.text === t('Finished.')) {
+      const loops = profile.loopMode === 'count' ? profile.targetLoops : 1;
+      toast('success', loops === 1 ? t('"{0}" finished: 1 loop.', profile.name) : t('"{0}" finished: {1} loops.', profile.name, loops));
+    }
+  };
+
   const handleStart = useCallback(async () => {
     const start = startRef.current;
-    if (start.busy || flowControl.state.isActive) return;
+    if (start.busy || flowControl.state.isActive || macroControl.state.isActive) return;
     if (!serialManager.isReady) {
       toast('error', serialManager.isConnected || !serialManager.isBoard
         ? t('{0} has not answered yet. Wait a moment and try again.', serialManager.who)
@@ -128,6 +161,12 @@ export function App() {
       return;
     }
 
+    if (usesMouse(latest.current.targetProfile)) {
+      await playMouseMacro(latest.current.targetProfile);
+      return;
+    }
+
+    macroControl.forget();
     start.busy = true;
     start.cancelled = false;
     try {
@@ -149,10 +188,10 @@ export function App() {
   const startFlow = useCallback(async (id, isDry = false) => {
     document.activeElement?.blur?.(); // lets a number field that is still being typed in finish
     await null;
-    const { flowStore: store, profiles: macros, telemetry: board } = latest.current;
+    const { flowStore: store, profiles: macros, telemetry: now } = latest.current;
     const flow = store.latest(id);
     if (!flow || flowControl.state.isActive) return;
-    if (startRef.current.busy || isActiveState(board.state)) {
+    if (startRef.current.busy || isActiveState(now.state)) {
       toast('error', t('Stop the running macro first.'));
       return;
     }
@@ -177,6 +216,10 @@ export function App() {
     const text = flowRun.lines.at(-1)?.text || '';
     api?.publish({ type: 'flow', flow: isActive ? { name, mode, isDry, round, text, process } : null });
   }, [flowRun]);
+  useEffect(() => {
+    const { state, step, loop, isAway } = telemetry;
+    api?.publish({ type: 'macro', macro: liveMacro.isActive ? { state, step, loop, isAway } : null });
+  }, [liveMacro]);
 
   const handlePause = useCallback(() => {
     if (flowControl.state.isActive) {
@@ -184,7 +227,7 @@ export function App() {
       return;
     }
     focusGuardService.clearAutoPause();
-    serialManager.sendCommand('PAUSE');
+    sendToMacro('PAUSE');
   }, []);
 
   const handleResume = useCallback(() => {
@@ -193,7 +236,7 @@ export function App() {
       return;
     }
     focusGuardService.clearAutoPause();
-    serialManager.sendCommand('RESUME');
+    sendToMacro('RESUME');
   }, []);
 
   const handleToggleRun = useCallback(() => {
@@ -221,7 +264,7 @@ export function App() {
       focusGuardService.clearAutoPause();
       if (isActiveState(previous)) api?.hideOverlay();
       if (previous === 'run' && telemetry.state === 'idle' && telemetry.ble &&
-          targetProfile.loopMode !== 'infinite' && telemetry.loop > 0) {
+          targetProfile.loopMode !== 'infinite' && telemetry.loop > 0 && !usesMouse(targetProfile)) {
         toast('success', telemetry.loop === 1 ? t('"{0}" finished: 1 loop.', targetProfile.name) : t('"{0}" finished: {1} loops.', targetProfile.name, telemetry.loop));
       }
     }
@@ -254,10 +297,10 @@ export function App() {
       const action = focusGuardService.evaluateFocusChange(focus, latest.current.telemetry.state);
       if (action === 'PAUSE') {
         serialManager.addLog('SYSTEM', t('[FOCUS GUARD] Switched to "{0}". Macro paused.', focus.process));
-        serialManager.sendCommand('PAUSE');
+        sendToMacro('PAUSE');
       } else if (action === 'RESUME') {
         serialManager.addLog('SYSTEM', t('[FOCUS GUARD] Back in "{0}". Macro resumed.', focus.process));
-        serialManager.sendCommand('RESUME');
+        sendToMacro('RESUME');
       }
     });
     return () => {
@@ -336,7 +379,7 @@ export function App() {
 
   // --- Profiles ---
   const loadOnBoard = async (profile) => {
-    if (!serialManager.isReady || profile.steps.length === 0) return;
+    if (!serialManager.isReady || profile.steps.length === 0 || usesMouse(profile)) return;
     const res = await serialManager.syncProfile(profile);
     if (!res.ok) toast('error', t('"{0}" was not loaded: {1}', profile.name, res.error));
     else if (!res.unchanged) toast('success', serialManager.isBoard ? t('"{0}" is loaded on the board.', profile.name) : t('"{0}" is ready to run.', profile.name));
@@ -354,7 +397,7 @@ export function App() {
     });
     if (!confirmed) return false;
     startRef.current.cancelled = true;
-    if ((await flowControl.stopAndWait()) && (await serialManager.stopAndWait())) return true;
+    if ((await flowControl.stopAndWait()) && (await macroControl.stopAndWait()) && (await serialManager.stopAndWait())) return true;
     toast('error', t('{0} did not stop, so nothing was switched.', serialManager.who));
     return false;
   };
@@ -388,7 +431,7 @@ export function App() {
     const saved = profileStorage.updateProfile(updated);
     setProfiles(profileStorage.getProfiles());
     serialManager.addLog('SYSTEM', t('Saved "{0}"', saved.name));
-    if (!runFlow && saved.id === targetProfileId && connection.isReady && saved.steps.length > 0) loadOnBoard(saved);
+    if (!runFlow && saved.id === targetProfileId && connection.isReady && saved.steps.length > 0 && !usesMouse(saved)) loadOnBoard(saved);
     else toast('success', t('Saved "{0}".', saved.name));
     return saved;
   };
@@ -500,7 +543,7 @@ export function App() {
   };
 
   const handleModeChange = async (mode) => {
-    if (flowControl.state.isActive || serialManager.isActive()) handleStop();
+    if (flowControl.state.isActive || macroControl.state.isActive || serialManager.isActive()) handleStop();
     await serialManager.setMode(mode);
     toast('success', t('Now in use: {0}.', t(modeInfo(mode).name)));
   };
@@ -516,7 +559,7 @@ export function App() {
             connection={connection}
             session={session}
             autoStopMinutes={autoStopMinutes}
-            problems={analyzeProfile(targetProfile, connection.limits)}
+            problems={analyzeProfile(targetProfile, connection.limits, connection.mode)}
             logs={logs}
             onClearLogs={() => setLogs([])}
             profile={targetProfile}
@@ -547,6 +590,7 @@ export function App() {
             targetProfileId={runFlow ? null : targetProfile.id}
             telemetry={telemetry}
             limits={connection.limits}
+            mode={connection.mode}
             profiles={profiles}
             onDirtyChange={handleDirtyChange}
             onSaveProfile={handleSaveProfile}

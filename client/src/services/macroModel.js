@@ -1,6 +1,6 @@
 // Rules for what a macro is: cleaning up loaded data, checking it, and turning it into the
 // packet the ESP32 understands. No UI and no hardware access in here.
-import { resolveKey } from './keyCatalog.js';
+import { keyName, mouseButtonOf, resolveKey } from './keyCatalog.js';
 import { t } from './language.js';
 
 export const MAX_STEPS = 128;
@@ -9,7 +9,9 @@ export const MAX_DURATION_MS = 60000; // the firmware stores 16-bit milliseconds
 export const MAX_JITTER_MS = 1000;
 export const MAX_LOOPS = 99999;
 export const MAX_REST_INTERVAL = 1000;
-export const ACTIONS = ['TAP', 'DOWN', 'UP', 'DELAY'];
+export const MAX_NOTCHES = 50;
+export const ACTIONS = ['TAP', 'DOWN', 'UP', 'DELAY', 'SCROLL', 'MOVE'];
+const KEY_ACTIONS = ['TAP', 'DOWN', 'UP'];
 export const LOOP_MODES = ['infinite', 'count', 'once'];
 
 // Limits of the original firmware. A newer board reports its own through CMD:INFO.
@@ -17,6 +19,9 @@ export const DEFAULT_LIMITS = { fw: null, rx: 2048, maxSteps: MAX_STEPS, live: f
 
 // The firmware pauses about this long between two steps
 const STEP_OVERHEAD_MS = 5;
+// Roughly, for steps that the app plays itself
+const MOVE_MS = 200;
+const NOTCH_MS = 25;
 
 let idCounter = 0;
 export function newId(prefix) {
@@ -30,6 +35,14 @@ export function clampInt(value, min, max, fallback) {
   return Math.min(max, Math.max(min, n));
 }
 
+/** Taps, holds and releases need a key or a mouse button */
+export const needsKey = (step) => KEY_ACTIONS.includes(step.action);
+export const isMouseStep = (step) => step.action === 'SCROLL' || step.action === 'MOVE' || (needsKey(step) && !!mouseButtonOf(resolveKey(step.key).code));
+/** The board can only store keys, so the app plays these macros itself, one step at a time */
+export const usesMouse = (profile) => profile.steps.some(isMouseStep);
+
+const toPixel = (value) => clampInt(value, -32768, 32767, null);
+
 export function normalizeStep(raw) {
   const step = raw && typeof raw === 'object' ? raw : {};
   const action = ACTIONS.includes(step.action) ? step.action : 'TAP';
@@ -39,7 +52,9 @@ export function normalizeStep(raw) {
     key: step.key === null || step.key === undefined ? '' : (typeof step.key === 'number' ? step.key : String(step.key)),
     duration: clampInt(step.duration, MIN_DURATION_MS, MAX_DURATION_MS, 50),
     jitter: clampInt(step.jitter, 0, MAX_JITTER_MS, 0),
-    note: typeof step.note === 'string' ? step.note.slice(0, 200) : ''
+    note: typeof step.note === 'string' ? step.note.slice(0, 200) : '',
+    ...(action === 'SCROLL' && { amount: clampInt(step.amount, -MAX_NOTCHES, MAX_NOTCHES, 0) || -3 }), // above 0 is up
+    ...(action === 'MOVE' && { x: toPixel(step.x), y: toPixel(step.y) }) // a place on the screen, null until it is chosen
   };
 }
 
@@ -99,14 +114,16 @@ export function buildSyncPacket(profile) {
 }
 
 // `errors` stop the macro from being sent. `warnings` only tell the user about it.
-export function analyzeProfile(profile, limits = DEFAULT_LIMITS) {
+export function analyzeProfile(profile, limits = DEFAULT_LIMITS, mode = 'board') {
   const errors = [];
   const warnings = [];
   const steps = profile?.steps || [];
-  const { bytes } = buildSyncPacket(profile || { steps: [] });
+  const isLive = steps.some(isMouseStep);
+  const bytes = isLive ? 0 : buildSyncPacket(profile || { steps: [] }).bytes;
 
   if (steps.length === 0) errors.push(t('This macro has no steps yet.'));
-  if (steps.length > limits.maxSteps) {
+  if (isLive && limits.fw && !limits.live) errors.push(t('The board needs firmware 2.2.0 or newer for mouse steps.'));
+  if (!isLive && steps.length > limits.maxSteps) {
     errors.push(t('{0} steps is more than the board can hold ({1}).', steps.length, limits.maxSteps));
   }
   // The board needs one byte of its buffer for the end marker, and drops the line ending
@@ -116,25 +133,30 @@ export function analyzeProfile(profile, limits = DEFAULT_LIMITS) {
 
   const held = new Map();
   steps.forEach((step, i) => {
-    if (step.action === 'DELAY') return;
+    if (step.action === 'MOVE') {
+      if (mode === 'mumu') errors.push(t('Step {0}: a spot on the screen does not exist in MuMu. Use a flow to tap somewhere there.', i + 1));
+      else if (step.x === null || step.y === null) errors.push(t('Step {0}: choose the spot to go to.', i + 1));
+    }
+    if (!needsKey(step)) return;
     const key = resolveKey(step.key);
     if (!key.code) {
       errors.push(t('Step {0} has no usable key.', i + 1));
       return;
     }
+    if (mode === 'mumu' && mouseButtonOf(key.code) > 1) errors.push(t('Step {0}: Android only knows taps. Choose the left mouse button for MuMu.', i + 1));
     if (step.action === 'DOWN') {
-      if (held.has(key.code)) warnings.push(t('Step {0} holds {1} again while it is already held.', i + 1, key.label));
+      if (held.has(key.code)) warnings.push(t('Step {0} holds {1} again while it is already held.', i + 1, keyName(key)));
       held.set(key.code, i);
     } else if (step.action === 'UP') {
-      if (!held.has(key.code)) warnings.push(t('Step {0} releases {1}, but nothing before it holds that key.', i + 1, key.label));
+      if (!held.has(key.code)) warnings.push(t('Step {0} releases {1}, but nothing before it holds that key.', i + 1, keyName(key)));
       held.delete(key.code);
     } else if (held.has(key.code)) {
-      warnings.push(t('Step {0} taps {1} while it is held, which also lets it go.', i + 1, key.label));
+      warnings.push(t('Step {0} taps {1} while it is held, which also lets it go.', i + 1, keyName(key)));
       held.delete(key.code);
     }
   });
   held.forEach((index, code) => {
-    warnings.push(t('{0} is held at step {1} and never released.', resolveKey(code).label, index + 1));
+    warnings.push(t('{0} is held at step {1} and never released.', keyName(resolveKey(code)), index + 1));
   });
 
   return { errors, warnings, bytes, ok: errors.length === 0 };
@@ -142,8 +164,8 @@ export function analyzeProfile(profile, limits = DEFAULT_LIMITS) {
 
 export function estimateLoopMs(profile) {
   return (profile?.steps || []).reduce((sum, step) => {
-    const timed = step.action === 'TAP' || step.action === 'DELAY';
-    return sum + STEP_OVERHEAD_MS + (timed ? step.duration : 0);
+    const ms = { TAP: step.duration, DELAY: step.duration, MOVE: MOVE_MS, SCROLL: Math.abs(step.amount) * NOTCH_MS }[step.action] || 0;
+    return sum + STEP_OVERHEAD_MS + ms;
   }, 0);
 }
 

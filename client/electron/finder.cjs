@@ -260,6 +260,11 @@ function createFinder({ imagesDir, isOwnProcess, hideOverlayFromCapture, returnT
     compare: async ({ process, remember }) => ask('compare', { ...(await lookAt(process)), remember: !!remember }),
     cursor: () => ask('cursor'),
     at: ({ x, y }) => ask('at', { x, y }),
+    /** For macros with mouse steps, which have no window of their own: may they click here? */
+    async place() {
+      const { process: under, front } = await ask('at', await ask('cursor'));
+      return { isBlocked: COMPETITIVE_GAMES.test(front) || COMPETITIVE_GAMES.test(under), isOwn: isOwnProcess(front), isUnderOwn: isOwnProcess(under) };
+    },
 
     picture: (id) => `data:image/png;base64,${fs.readFileSync(pictureFile(id)).toString('base64')}`,
 

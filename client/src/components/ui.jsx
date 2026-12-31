@@ -33,7 +33,8 @@ export function Segmented({ id, label, value, options, onChange }) {
 }
 
 /** Button that opens a small list of actions. Children are buttons; choosing one closes it. */
-export function Menu({ id, label, children }) {
+/** `text` puts words on the button instead of three dots */
+export function Menu({ id, label, text, children }) {
   const [open, setOpen] = useState(false);
   const rootRef = useRef(null);
 
@@ -66,8 +67,8 @@ export function Menu({ id, label, children }) {
 
   return (
     <div className="menu-anchor" ref={rootRef} onKeyDown={onKeyDown}>
-      <button id={id} type="button" className="btn icon" aria-haspopup="menu" aria-expanded={open} aria-label={label} title={label} onClick={() => setOpen((v) => !v)}>
-        <MoreHorizontal size={15} />
+      <button id={id} type="button" className={text ? 'btn' : 'btn icon'} aria-haspopup="menu" aria-expanded={open} aria-label={text ? undefined : label} title={label} onClick={() => setOpen((v) => !v)}>
+        {text || <MoreHorizontal size={15} />}
       </button>
       {open && <div className="menu" onClick={() => setOpen(false)}>{children}</div>}
     </div>

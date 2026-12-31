@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef } from 'react';
-import { resolveKey } from '../services/keyCatalog.js';
+import { keyName, resolveKey } from '../services/keyCatalog.js';
 import { heldRail } from '../services/heldRail.js';
 import { formatDuration } from '../services/macroModel.js';
 import { t } from '../services/language.js';
@@ -9,7 +9,14 @@ const VERB = { DOWN: 'hold', UP: 'release' };
 
 export function KeyCap({ step, children }) {
   const key = resolveKey(step.key);
-  return <kbd className={key.code ? CAP_STYLE[step.action] : 'cap bad'}>{children || (key.code ? key.label : t('No key'))}</kbd>;
+  return <kbd className={key.code ? CAP_STYLE[step.action] : 'cap bad'}>{children || (key.code ? keyName(key) : t('No key'))}</kbd>;
+}
+
+function StepText({ step }) {
+  if (step.action === 'DELAY') return <span className="num">{formatDuration(step.duration)}</span>;
+  if (step.action === 'SCROLL') return <span className="num">{step.amount > 0 ? t('Scroll up {0}', step.amount) : t('Scroll down {0}', -step.amount)}</span>;
+  if (step.action === 'MOVE') return <span className="num">{step.x === null || step.y === null ? t('go to ?') : t('go to {0}, {1}', step.x, step.y)}</span>;
+  return <>{VERB[step.action] && t(VERB[step.action])} <KeyCap step={step} /></>;
 }
 
 /** The whole macro as a row of keycaps. `current` is the 1-based step that is running now. */
@@ -34,9 +41,7 @@ export function MacroSequence({ steps, current = 0, followEnd = false }) {
         const className = ['seq-step', step.action === 'DELAY' && 'seq-wait', current === i + 1 && 'current'].filter(Boolean).join(' ');
         return (
           <span key={step.id || i} className={className} data-rail={rail[i] || undefined} title={step.note || undefined}>
-            {step.action === 'DELAY'
-              ? <span className="num">{formatDuration(step.duration)}</span>
-              : <>{VERB[step.action] && t(VERB[step.action])} <KeyCap step={step} /></>}
+            <StepText step={step} />
           </span>
         );
       })}

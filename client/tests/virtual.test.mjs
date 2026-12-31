@@ -144,7 +144,7 @@ test('characters that need Shift get it', async () => {
 
 test('knows every key the app offers', async () => {
   await fresh();
-  const codes = [...new Set(KEY_DEFINITIONS.map((k) => k.code).filter(Boolean))];
+  const codes = [...new Set(KEY_DEFINITIONS.filter((k) => k.category !== 'MOUSE').map((k) => k.code).filter(Boolean))];
   assert.ok(codes.length > 80, `${codes.length} keys`);
   b.send('CMD:LIVE');
   codes.forEach((code, i) => { b.send(`DO:${2 * i + 100} KDOWN ${code} 0`); b.send(`DO:${2 * i + 101} KUP ${code} 0`); });

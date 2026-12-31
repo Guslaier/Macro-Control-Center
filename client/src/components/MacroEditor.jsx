@@ -1,11 +1,11 @@
 import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import {
-  AlertTriangle, Copy, Download, Eraser, GripVertical, Keyboard, Lock, Plus, Redo2, Trash2, Type, Undo2, Upload
+  AlertTriangle, ChevronDown, Copy, Crosshair, Download, Eraser, GripVertical, Keyboard, Lock, Mouse, MousePointerClick, Plus, Redo2, Trash2, Type, Undo2, Upload
 } from 'lucide-react';
 import { resolveKey, resolveKeyFromEvent } from '../services/keyCatalog.js';
 import {
-  MAX_DURATION_MS, MIN_DURATION_MS, MAX_JITTER_MS, MAX_LOOPS, MAX_REST_INTERVAL,
-  analyzeProfile, estimateLoopMs, formatDuration, newId
+  MAX_DURATION_MS, MIN_DURATION_MS, MAX_JITTER_MS, MAX_LOOPS, MAX_NOTCHES, MAX_REST_INTERVAL,
+  analyzeProfile, estimateLoopMs, formatDuration, needsKey, newId, normalizeStep, usesMouse
 } from '../services/macroModel.js';
 import { heldRail } from '../services/heldRail.js';
 import { eventsToSteps } from '../services/recorder.js';
@@ -21,6 +21,7 @@ import { t, useLanguage } from '../services/language.js';
 const HISTORY_LIMIT = 100;
 const COALESCE_MS = 800; // quick edits of one field undo together
 const MAX_PROBLEMS_SHOWN = 3;
+const PICK_SECONDS = 5; // time to bring the mouse to a spot, also in another window
 const LOOP_OPTIONS = [['infinite', 'Until stopped'], ['count', 'Number of times'], ['once', 'Once']];
 
 const withNewIds = (steps) => steps.map((s) => ({ ...s, id: newId('step') }));
@@ -71,8 +72,43 @@ function useDraft(savedProfile) {
   };
 }
 
+const NEW_STEPS = {
+  TAP: { action: 'TAP', key: '1', duration: 60, jitter: 15 },
+  DELAY: { action: 'DELAY', duration: 200, jitter: 40 },
+  MOUSE_LEFT: { action: 'TAP', key: 'MOUSE_LEFT', duration: 60, jitter: 15 },
+  MOUSE_RIGHT: { action: 'TAP', key: 'MOUSE_RIGHT', duration: 60, jitter: 15 },
+  MOUSE_MIDDLE: { action: 'TAP', key: 'MOUSE_MIDDLE', duration: 60, jitter: 15 },
+  SCROLL: { action: 'SCROLL', amount: -3 },
+  MOVE: { action: 'MOVE' }
+};
+
+/** The spot on the screen. It is taken from where the mouse is after a countdown, so it can be in any window. */
+function SpotFields({ step, index, countdown, onEdit, onPickSpot }) {
+  const isChosen = step.x !== null && step.y !== null;
+  return (
+    <div className="step-mouse">
+      <button type="button" className={`btn ${isChosen || countdown ? '' : 'primary'}`} data-field="spot" onClick={() => onPickSpot(step.id)} title={countdown ? t('Click to cancel') : t('Click, then put the mouse on the spot. It is taken after {0} seconds.', PICK_SECONDS)}>
+        <Crosshair size={13} /> {countdown ? <span className="num">{countdown}</span> : isChosen ? t('Change') : t('Choose a spot')}
+      </button>
+      {isChosen && ['x', 'y'].map((axis) => (
+        <label key={axis}>{axis.toUpperCase()} <NumberField min={-32768} max={32767} value={step[axis]} onCommit={(n) => onEdit(index, { [axis]: n }, `${axis}-${step.id}`)} aria-label={axis.toUpperCase()} /></label>
+      ))}
+    </div>
+  );
+}
+
+function ScrollFields({ step, index, onEdit }) {
+  const size = Math.abs(step.amount);
+  return (
+    <div className="step-mouse">
+      <Segmented label={t('Direction')} value={step.amount > 0} options={[[false, t('Down')], [true, t('Up')]]} onChange={(up) => onEdit(index, { amount: up ? size : -size })} />
+      <NumberField min={1} max={MAX_NOTCHES} value={size} onCommit={(n) => onEdit(index, { amount: step.amount > 0 ? n : -n }, `amount-${step.id}`)} aria-label={t('How far')} /> {t('notches')}
+    </div>
+  );
+}
+
 const StepRow = React.memo(function StepRow({
-  step, index, rail, isCapturing, isDragged, isDropTarget, onEdit, onRemove, onDuplicate, onCapture, onOpenPicker,
+  step, index, rail, countdown, onPickSpot, isCapturing, isDragged, isDropTarget, onEdit, onRemove, onDuplicate, onCapture, onOpenPicker,
   onDragStart, onDragOver, onDrop, onDragEnd
 }) {
   useLanguage(); // draws it again, although none of its own data changed
@@ -102,9 +138,14 @@ const StepRow = React.memo(function StepRow({
         <option value="DOWN">{t('Hold')}</option>
         <option value="UP">{t('Release')}</option>
         <option value="DELAY">{t('Wait')}</option>
+        <option value="SCROLL">{t('Scroll')}</option>
+        <option value="MOVE">{t('Go to spot')}</option>
       </select>
 
-      {step.action === 'DELAY' ? <span className="step-none">{t('No key')}</span> : (
+      {step.action === 'MOVE' && <SpotFields step={step} index={index} countdown={countdown} onEdit={onEdit} onPickSpot={onPickSpot} />}
+      {step.action === 'SCROLL' && <ScrollFields step={step} index={index} onEdit={onEdit} />}
+      {step.action === 'DELAY' && <span className="step-none">{t('No key')}</span>}
+      {needsKey(step) && (
         <div className="step-key">
           <button type="button" className="step-key-set" onClick={() => onCapture(isCapturing ? null : index)} title={isCapturing ? t('Press the key now. Click to cancel.') : t('Click, then press a key')}>
             {isCapturing ? <strong>{t('Press a key')}</strong> : <KeyCap step={step} />}
@@ -115,7 +156,7 @@ const StepRow = React.memo(function StepRow({
         </div>
       )}
 
-      {isTimed ? (
+      {isTimed && (
         <>
           <NumberField
             min={MIN_DURATION_MS}
@@ -134,7 +175,8 @@ const StepRow = React.memo(function StepRow({
             title={t('Timing variation (±ms)')}
           />
         </>
-      ) : <span className="step-none step-instant" title={t('Add a Wait step after it to keep the key down')}>{t('Instant')}</span>}
+      )}
+      {(step.action === 'DOWN' || step.action === 'UP') && <span className="step-none step-instant" title={t('Add a Wait step after it to keep the key down')}>{t('Instant')}</span>}
 
       <input
         type="text"
@@ -210,6 +252,7 @@ export function MacroEditor({
   targetProfileId,
   telemetry,
   limits,
+  mode,
   onDirtyChange,
   onSaveProfile,
   onUseAsTarget,
@@ -223,10 +266,12 @@ export function MacroEditor({
   const { draft, draftRef, edit, undo, redo, canUndo, canRedo } = useDraft(savedProfile);
   const language = useLanguage();
   const isDirty = useMemo(() => JSON.stringify(draft) !== JSON.stringify(savedProfile), [draft, savedProfile]);
-  const problems = useMemo(() => analyzeProfile(draft, limits), [draft, limits, language]);
+  const problems = useMemo(() => analyzeProfile(draft, limits, mode), [draft, limits, mode, language]);
+  const isLiveMacro = usesMouse(draft);
 
   const [capturingIdx, setCapturingIdx] = useState(null);
   const [pickerIdx, setPickerIdx] = useState(null);
+  const [picking, setPicking] = useState(null); // { id, left }: the step that waits for its spot, and for how many seconds
   const [draggedIdx, setDraggedIdx] = useState(null);
   const [dropIdx, setDropIdx] = useState(null);
 
@@ -273,8 +318,8 @@ export function MacroEditor({
   const editStep = useCallback((index, fields, group) => {
     editSteps((steps) => steps.map((s, i) => {
       if (i !== index) return s;
-      const next = { ...s, ...fields };
-      if (next.action !== 'DELAY' && next.key === '') next.key = '1';
+      const next = fields.action ? normalizeStep({ ...s, ...fields }) : { ...s, ...fields };
+      if (needsKey(next) && next.key === '') next.key = '1';
       return next;
     }), group);
   }, [editSteps]);
@@ -293,9 +338,31 @@ export function MacroEditor({
     editSteps((steps) => [...steps, ...withNewIds(newSteps)]);
   };
 
-  const addStep = (action) => addSteps([action === 'DELAY'
-    ? { action, key: '', duration: 200, jitter: 40, note: '' }
-    : { action, key: '1', duration: 60, jitter: 15, note: '' }]);
+  const addStep = (kind) => addSteps([normalizeStep(NEW_STEPS[kind])]);
+
+  // --- Choosing a spot on the screen ---
+  const pickSpot = useCallback((id) => {
+    setPicking((now) => (now?.id === id ? null : { id, left: PICK_SECONDS }));
+  }, []);
+  useEffect(() => {
+    if (!picking) return undefined;
+    const timer = setTimeout(async () => {
+      if (picking.left > 1) {
+        setPicking({ ...picking, left: picking.left - 1 });
+        return;
+      }
+      setPicking(null);
+      const answer = await window.electronAPI.flow.cursor();
+      if (!answer.ok) {
+        toast('error', answer.error);
+        return;
+      }
+      const { x, y } = answer.result;
+      editSteps((steps) => steps.map((s) => (s.id === picking.id ? { ...s, x, y } : s)));
+      toast('success', t('Spot chosen: {0}, {1}.', x, y));
+    }, 1000);
+    return () => clearTimeout(timer);
+  }, [picking, editSteps]);
 
   useEffect(() => {
     if (!scrollToEndRef.current || !listRef.current) return;
@@ -344,6 +411,7 @@ export function MacroEditor({
     if (isVisible && !isRunning) return;
     setCapturingIdx(null);
     setPickerIdx(null);
+    setPicking(null);
     setRecorder((mode) => (mode === 'recording' ? 'review' : mode));
   }, [isVisible, isRunning]);
 
@@ -561,6 +629,15 @@ export function MacroEditor({
           <button id="btn-text-to-steps" type="button" className="btn" onClick={() => setShowTextPanel((v) => !v)} disabled={recorder === 'recording'} title={t('Turn text into key presses')}><Type size={13} /> {t('Type text')}</button>
           <button id="btn-add-step-tap" type="button" className="btn" onClick={() => addStep('TAP')} title={t('Add one key press')}><Plus size={13} /> {t('Key')}</button>
           <button id="btn-add-step-delay" type="button" className="btn" onClick={() => addStep('DELAY')} title={t('Add a wait')}><Plus size={13} /> {t('Wait')}</button>
+          {window.electronAPI?.flow && (
+            <Menu id="btn-add-mouse" label={t('Add a click, a scroll or a mouse movement')} text={<><Plus size={13} /> {t('Mouse')} <ChevronDown size={12} /></>}>
+              <button type="button" data-add="MOUSE_LEFT" onClick={() => addStep('MOUSE_LEFT')}><MousePointerClick size={14} /> {t('Left click')}</button>
+              <button type="button" data-add="MOUSE_RIGHT" onClick={() => addStep('MOUSE_RIGHT')}><MousePointerClick size={14} /> {t('Right click')}</button>
+              <button type="button" data-add="MOUSE_MIDDLE" onClick={() => addStep('MOUSE_MIDDLE')}><MousePointerClick size={14} /> {t('Middle click')}</button>
+              <button type="button" data-add="SCROLL" onClick={() => addStep('SCROLL')}><Mouse size={14} /> {t('Scroll the wheel')}</button>
+              <button type="button" data-add="MOVE" onClick={() => addStep('MOVE')}><Crosshair size={14} /> {t('Go to a spot on the screen')}</button>
+            </Menu>
+          )}
           <span className="spacer" />
           <button id="btn-undo" type="button" className="btn quiet icon" onClick={undo} disabled={!canUndo} title={t('Undo (Ctrl+Z)')} aria-label={t('Undo')}><Undo2 size={15} /></button>
           <button id="btn-redo" type="button" className="btn quiet icon" onClick={redo} disabled={!canRedo} title={t('Redo (Ctrl+Y)')} aria-label={t('Redo')}><Redo2 size={15} /></button>
@@ -587,16 +664,18 @@ export function MacroEditor({
 
         <div ref={listRef} className={`step-list ${isLocked ? 'locked' : ''}`} inert={isLocked}>
           <div className="step-grid step-header">
-            <span /><span>{t('Action')}</span><span>{t('Key')}</span><span>{t('Time, ms')}</span><span>{t('± ms')}</span><span>{t('Note')}</span><span />
+            <span /><span>{t('Action')}</span><span>{t('Key or mouse')}</span><span>{t('Time, ms')}</span><span>{t('± ms')}</span><span>{t('Note')}</span><span />
           </div>
           {draft.steps.length === 0 ? (
-            <div className="step-list-empty"><strong>{t('No steps yet')}</strong>{t('Record your keys, or add them one at a time.')}</div>
+            <div className="step-list-empty"><strong>{t('No steps yet')}</strong>{t('Record your keys, or add keys and mouse steps one at a time.')}</div>
           ) : draft.steps.map((step, index) => (
             <StepRow
               key={step.id}
               step={step}
               index={index}
               rail={rail[index]}
+              countdown={picking?.id === step.id ? picking.left : 0}
+              onPickSpot={pickSpot}
               isCapturing={capturingIdx === index}
               isDragged={draggedIdx === index}
               isDropTarget={draggedIdx !== null && dropIdx === index && draggedIdx !== index}
@@ -615,13 +694,16 @@ export function MacroEditor({
         <div className="steps-foot num">
           <span id="step-count">{t('Steps:')} {draft.steps.length}</span>
           <span id="macro-loop-time" title={t('Estimated')}>{draft.steps.length ? t('One loop: about {0}', formatDuration(estimateLoopMs(draft))) : ''}</span>
-          <span id="macro-size" className={problems.bytes < limits.rx ? '' : 'over'} style={{ marginLeft: 'auto' }} title={t('Space this macro uses on the board')}>{problems.bytes} {t('of')} {limits.rx} {t('bytes')}</span>
+          {isLiveMacro
+            ? <span id="macro-live" style={{ marginLeft: 'auto' }} title={t('The board only stores keys. Keep this app open while the macro runs.')}>{t('With mouse steps: played by this app')}</span>
+            : <span id="macro-size" className={problems.bytes < limits.rx ? '' : 'over'} style={{ marginLeft: 'auto' }} title={t('Space this macro uses on the board')}>{problems.bytes} {t('of')} {limits.rx} {t('bytes')}</span>}
         </div>
       </section>
 
       <KeyPicker
         isOpen={pickerIdx !== null}
         onClose={() => setPickerIdx(null)}
+        withMouse={!!window.electronAPI?.flow}
         currentKey={pickerIdx !== null ? resolveKey(draft.steps[pickerIdx]?.key).id : null}
         onSelectKey={(key) => editStep(pickerIdx, { key })}
       />

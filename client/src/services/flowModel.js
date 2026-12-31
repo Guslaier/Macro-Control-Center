@@ -1,7 +1,7 @@
 // Rules for what a flow is: cleaning up loaded data, checking it, and editing the tree of blocks.
 // No UI, no hardware and no screen access in here.
-import { MAX_JITTER_MS, MAX_LOOPS, LOOP_MODES, clampInt, newId } from './macroModel.js';
-import { resolveKey } from './keyCatalog.js';
+import { MAX_JITTER_MS, MAX_LOOPS, LOOP_MODES, analyzeProfile, clampInt, needsKey, newId, usesMouse } from './macroModel.js';
+import { mouseButtonOf, resolveKey } from './keyCatalog.js';
 import { t } from './language.js';
 
 export const MAX_BLOCKS = 200;
@@ -276,12 +276,13 @@ export function analyzeFlow(flow, { profiles = [], mode = 'board' } = {}) {
     }
     if (b.type === 'CLICK' && b.button !== 'left' && mode === 'mumu') add(b.id, t('Android only knows taps. Choose the left click for MuMu.'));
     if (b.type === 'DRAG' && b.to.kind === 'point' && !b.to.point) add(b.id, t('Choose where to drag to.'));
-    if (b.type === 'KEY' && !resolveKey(b.key).code) add(b.id, t('Choose a key.'));
+    if (b.type === 'KEY' && (!resolveKey(b.key).code || mouseButtonOf(resolveKey(b.key).code))) add(b.id, t('Choose a key.'));
     if (b.type === 'MACRO') {
       const macro = profiles.find((p) => p.id === b.macroId);
       if (!macro) add(b.id, t('Choose a macro.'));
       else if (macro.steps.length === 0) add(b.id, t('"{0}" has no steps.', macro.name));
-      else if (macro.steps.some((s) => s.action !== 'DELAY' && !resolveKey(s.key).code)) add(b.id, t('"{0}" has a key that cannot be sent.', macro.name));
+      else if (macro.steps.some((s) => needsKey(s) && !resolveKey(s.key).code)) add(b.id, t('"{0}" has a key that cannot be sent.', macro.name));
+      else if (usesMouse(macro)) analyzeProfile(macro, undefined, mode).errors.slice(0, 1).forEach((text) => add(b.id, `"${macro.name}": ${text}`));
     }
   });
   return problems;

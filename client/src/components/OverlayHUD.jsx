@@ -26,7 +26,8 @@ const getIdleFlow = () => {
 const sendToMainWindow = (cmd) => window.electronAPI?.sendOverlayCommand(cmd);
 
 export function OverlayHUD() {
-  const [telemetry, setTelemetry] = useState(serialManager.telemetry);
+  const [board, setBoard] = useState(serialManager.telemetry);
+  const [liveMacro, setLiveMacro] = useState(null); // a macro with mouse steps, as told by the main window
   const [guard, setGuard] = useState(() => focusGuardService.getState());
   const [profile, setProfile] = useState(getTargetProfile);
   const [focusWindow, setFocusWindow] = useState({ process: '', title: '', isSelf: false });
@@ -40,7 +41,7 @@ export function OverlayHUD() {
     const showFocus = (focus) => { if (focus?.process) setFocusWindow(focus); };
     api?.getFocusedWindow().then(showFocus).catch(() => {});
     const unsubs = [
-      serialManager.onTelemetry(setTelemetry),
+      serialManager.onTelemetry(setBoard),
       serialManager.onConnectionChange((connection) => setMode(connection.mode)),
       focusGuardService.subscribe(setGuard),
       profileStorage.onChange(() => setProfile(getTargetProfile())),
@@ -49,19 +50,21 @@ export function OverlayHUD() {
       api?.onMessage((message) => {
         if (message?.type === 'guard') focusGuardService.setMirroredAutoPause(message.isAutoPaused);
         else if (message?.type === 'flow') setRunningFlow(message.flow);
+        else if (message?.type === 'macro') setLiveMacro(message.macro);
       }),
       api?.onFocusChanged(showFocus)
     ];
     return () => unsubs.forEach((unsub) => unsub?.());
   }, []);
 
+  const telemetry = { ...board, ...liveMacro };
   const isRunning = telemetry.state === 'run';
   const isPaused = telemetry.state === 'pause';
   const isActive = isRunning || isPaused;
   const stepCount = profile?.steps.length || 0;
   const step = isActive ? telemetry.step : 0;
-  const mood = isRunning ? 'running' : isPaused ? 'paused' : 'ready';
-  const text = guard.isAutoPaused && !isHiddenMode(mode) ? t('Paused, window left') : isRunning ? t('Running') : isPaused ? t('Paused') : t('Stopped');
+  const mood = telemetry.isAway ? 'paused' : isRunning ? 'running' : isPaused ? 'paused' : 'ready';
+  const text = guard.isAutoPaused && !isHiddenMode(mode) ? t('Paused, window left') : telemetry.isAway ? t('Waiting') : isRunning ? t('Running') : isPaused ? t('Paused') : t('Stopped');
 
   const stop = () => {
     sendToMainWindow('STOP');

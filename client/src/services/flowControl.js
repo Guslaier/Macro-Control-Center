@@ -1,19 +1,12 @@
 // The one flow that can run at a time, connected to the real screen and to whoever presses the keys.
-import { FlowEnd, FlowRunner } from './flowRunner.js';
+import { FlowRunner } from './flowRunner.js';
+import { LiveControl, ask, handsFor } from './liveControl.js';
 import { serialManager } from './serialManager.js';
 import { isHiddenMode } from './inputMode.js';
 import { t } from './language.js';
 
 const MAX_LOG = 300;
-const STOP_TIMEOUT_MS = 3000;
 const api = () => window.electronAPI?.flow;
-
-// Finder calls answer { ok, result } or { ok: false, code, error }
-async function ask(name, query) {
-  const answer = await api()[name](query);
-  if (!answer.ok) throw Object.assign(new Error(answer.error), { code: answer.code });
-  return answer.result;
-}
 
 const screenEyes = {
   front: (process) => ask('front', { process }),
@@ -22,38 +15,8 @@ const screenEyes = {
   at: (x, y) => ask('at', { x, y })
 };
 
-const must = (result) => { if (!result.ok) throw new FlowEnd(result.error); };
-const boardHands = {
-  isDry: false,
-  start: async () => must(await serialManager.startLive()),
-  key: async (code, isDown) => must(await serialManager.live(isDown ? 'KDOWN' : 'KUP', code)),
-  move: async (dx, dy) => must(await serialManager.live('MOVE', dx, dy)),
-  button: async (code, isDown) => must(await serialManager.live(isDown ? 'MDOWN' : 'MUP', code)),
-  wheel: async (amount) => must(await serialManager.live('WHEEL', amount)),
-  release: () => serialManager.sendCommand('UNSTICK'),
-  // Always sent: after a lost answer the board may still be holding something
-  stop: () => serialManager.sendCommand('STOP')
-};
 const nothing = async () => {};
 const dryHands = { isDry: true, start: nothing, key: nothing, move: nothing, button: nothing, wheel: nothing, release: nothing, stop: nothing };
-
-// Without a board the mouse can be put exactly where it should be
-const exactHands = (flow, mouse, mode) => ({
-  ...boardHands,
-  showsWay: mode === 'pc', // the board moves the real mouse too, but it is slow enough by itself
-  start: async () => {
-    await serialManager.aim(flow.process);
-    must(await serialManager.startLive());
-  },
-  moveTo: async (x, y) => {
-    must(await serialManager.live('MOVETO', x, y));
-    Object.assign(mouse, { x, y });
-  },
-  passBy: async (x, y) => {
-    must(await serialManager.live('PASSBY', x, y));
-    Object.assign(mouse, { x, y });
-  }
-});
 
 // The second mouse is not the one Windows knows, and nothing can be in its way
 const hiddenEyes = (mouse) => {
@@ -74,26 +37,10 @@ export const flowForMode = (flow, mode) => (mode === 'mumu' ? { ...flow, process
 
 const IDLE = { isActive: false, isDry: false, flowId: null, name: '', process: '', mode: 'idle', blockId: null, round: 0, startedAt: 0, endedAt: 0 };
 
-class FlowControl {
-  constructor() {
-    this.state = IDLE;
-    this.lines = [];
-    this.runner = null;
-    this.listeners = new Set();
-    // The BOOT button, the kill switch, the safety stop and a pulled cable all end live mode
-    serialManager.onTelemetry(({ state }) => {
-      if (this.isLive && state !== 'live') this.runner?.stop(t('{0} stopped.', serialManager.who), false);
-      this.isLive = state === 'live';
-    });
-  }
+class FlowControl extends LiveControl {
+  lines = [];
 
-  subscribe(callback) {
-    this.listeners.add(callback);
-    callback(this.state, this.lines);
-    return () => this.listeners.delete(callback);
-  }
-
-  notify() { this.listeners.forEach((cb) => cb(this.state, this.lines)); }
+  news() { return [this.state, this.lines]; }
 
   log(entry) {
     this.lines = [...this.lines.slice(1 - MAX_LOG), { ...entry, id: `${Date.now()}_${Math.random()}`, time: new Date().toLocaleTimeString() }];
@@ -114,7 +61,7 @@ class FlowControl {
     const toRun = flowForMode(flow, mode);
     this.runner = new FlowRunner({
       eyes: isHiddenMode(mode) ? hiddenEyes(mouse) : screenEyes,
-      hands: isDry ? dryHands : mode === 'board' ? boardHands : exactHands(toRun, mouse, mode),
+      hands: isDry ? dryHands : handsFor(mode, toRun.process, mouse),
       profiles,
       onLog: (entry) => this.log(entry),
       onChange: (change) => {
@@ -136,19 +83,6 @@ class FlowControl {
       api().setRunning(false);
     }
   }
-
-  stop(message = t('Stopped.')) { this.runner?.stop(message); }
-
-  /** False when it is still running after a while */
-  async stopAndWait() {
-    this.stop();
-    const deadline = Date.now() + STOP_TIMEOUT_MS;
-    while (this.runner && Date.now() < deadline) await new Promise((r) => setTimeout(r, 20));
-    return !this.runner;
-  }
-
-  pause() { this.runner?.pause(); }
-  resume() { this.runner?.resume(); }
 }
 
-export const flowControl = new FlowControl();
+export const flowControl = new FlowControl(IDLE);

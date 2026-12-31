@@ -7,6 +7,7 @@ import { t } from '../services/language.js';
 
 function describe({ telemetry, connection, session, isGuardPaused, stepCount }) {
   const progress = t('step {0} of {1}, loop {2}, {3}', telemetry.step, stepCount, telemetry.loop + 1, formatClock(session.elapsedMs));
+  if (telemetry.isAway) return ['paused', t('Waiting: this app is in front or under the mouse')];
   if (telemetry.state === 'run') return ['running', t('Running: {0}', progress)];
   if (telemetry.state === 'pause') return ['paused', isGuardPaused ? t('Paused because you left the window') : t('Paused: {0}', progress)];
   if (connection.isReady) return ['ready', stepCount ? t('Ready') : t('No steps yet')];

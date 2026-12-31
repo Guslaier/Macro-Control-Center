@@ -5,7 +5,7 @@
 //  - it only acts while the chosen window is in front; otherwise it lets go of all keys and waits
 //  - before a click on a found picture it checks once more that the picture is still there
 //  - it ends by itself after the flow's time limit
-import { resolveKey } from './keyCatalog.js';
+import { mouseButtonOf, resolveKey } from './keyCatalog.js';
 import { sourceOf, toQuery } from './flowModel.js';
 import { t } from './language.js';
 
@@ -99,7 +99,7 @@ export class FlowRunner {
       const rounds = flow.loopMode === 'infinite' ? Infinity : flow.loopMode === 'count' ? flow.targetLoops : 1;
       for (let round = 1; round <= rounds; round++) {
         this.set({ round });
-        await this.atLeast(MIN_ROUND_MS, () => this.runList(flow.blocks));
+        await this.runRound(round);
       }
       result = { ok: true, text: t('Finished.') };
     } catch (err) {
@@ -111,6 +111,8 @@ export class FlowRunner {
     this.log(result.text, result.ok ? 'end' : 'error', null);
     return result;
   }
+
+  runRound() { return this.atLeast(MIN_ROUND_MS, () => this.runList(this.flow.blocks)); }
 
   // --- Small helpers ---
   log(text, type = 'do', blockId = this.state.blockId) { this.onLog({ text, type, blockId }); }
@@ -146,19 +148,24 @@ export class FlowRunner {
     await this.nap(ms - (this.now() - startedAt));
   }
 
-  /** Returns when the flow may act: not paused, not stopped, and the right window in front */
+  /** Is the right window in front? */
+  async isInPlace() {
+    const front = await this.see(() => this.eyes.front(this.flow.process));
+    if (!front || !same(front.process, this.flow.process) || !(front.w > 0)) return false;
+    this.window = front;
+    return true;
+  }
+
+  /** Returns when it may act: not paused, not stopped, and in the right place */
   async gate() {
     let since = null;
     for (;;) {
       this.check();
       let mode = 'pause';
       if (!this.isPaused) {
-        const front = await this.see(() => this.eyes.front(this.flow.process));
+        const isInPlace = await this.isInPlace();
         this.check();
-        if (front && same(front.process, this.flow.process) && front.w > 0) {
-          this.window = front;
-          break;
-        }
+        if (isInPlace) break;
         mode = 'away';
       }
       if (since === null) {
@@ -175,7 +182,7 @@ export class FlowRunner {
     this.set({ mode: 'run' });
     if (since !== null) {
       this.awayMs += this.now() - since;
-      for (const code of this.keys) await this.hands.key(code, true);
+      for (const code of this.keys) await this.send(code, true);
     }
   }
 
@@ -267,7 +274,15 @@ export class FlowRunner {
   async key(code, isDown) {
     if (isDown) this.keys.add(code);
     else this.keys.delete(code);
-    await this.hands.key(code, isDown);
+    await this.send(code, isDown);
+  }
+
+  /** Macros hold mouse buttons like keys */
+  async send(code, isDown) {
+    const button = mouseButtonOf(code);
+    if (!button) await this.hands.key(code, isDown);
+    else if (isDown) await this.press(button);
+    else await this.letGo(button);
   }
 
   async doKEY(block) {
@@ -285,22 +300,47 @@ export class FlowRunner {
     for (let loop = 0; loop < block.loops; loop++) {
       for (const step of macro.steps) {
         await this.gate();
-        const { code } = resolveKey(step.key);
-        const ms = Math.max(5, Math.round(step.duration + (this.random() * 2 - 1) * step.jitter));
-        if (step.action === 'TAP' || step.action === 'DOWN') await this.key(code, true);
-        if (step.action === 'TAP' || step.action === 'DELAY') await this.rest(ms);
-        if (step.action === 'TAP' || step.action === 'UP') await this.key(code, false);
-        await this.nap(MACRO_STEP_GAP_MS);
+        await this.playStep(step);
       }
     }
     // The board does the same at the end of a macro
     for (const code of [...this.keys]) await this.key(code, false);
   }
 
+  /** One step of a macro */
+  async playStep(step) {
+    if (step.action === 'MOVE') {
+      await this.moveTo(step.x, step.y);
+      await this.nap(HOVER_MS);
+    } else if (step.action === 'SCROLL') {
+      await this.beforeClick();
+      await this.scroll(step.amount);
+    } else {
+      const { code } = resolveKey(step.key);
+      const ms = Math.max(5, Math.round(step.duration + (this.random() * 2 - 1) * step.jitter));
+      if (mouseButtonOf(code) && (step.action === 'TAP' || step.action === 'DOWN')) await this.beforeClick();
+      if (step.action === 'TAP' || step.action === 'DOWN') await this.key(code, true);
+      if (step.action === 'TAP' || step.action === 'DELAY') await this.rest(ms);
+      if (step.action === 'TAP' || step.action === 'UP') await this.key(code, false);
+    }
+    await this.nap(MACRO_STEP_GAP_MS);
+  }
+
+  /** A macro clicks where the mouse is. That has to be in the window of the flow. */
+  async beforeClick() {
+    if (this.hands.isDry) return;
+    const at = await this.see(() => this.eyes.cursor());
+    if (at) await this.checkUnder(at.x, at.y);
+  }
+
   async doSCROLL(block) {
     this.log(block.amount > 0 ? t('Scroll up {0}', block.amount) : t('Scroll down {0}', -block.amount));
-    const step = Math.sign(block.amount);
-    for (let i = 0; i < Math.abs(block.amount); i++) {
+    await this.scroll(block.amount);
+  }
+
+  async scroll(amount) {
+    const step = Math.sign(amount);
+    for (let i = 0; i < Math.abs(amount); i++) {
       await this.gate();
       await this.hands.wheel(step);
       await this.nap(20);
@@ -412,7 +452,8 @@ export class FlowRunner {
     const showsWay = !isDrag && this.hands.showsWay;
     if (isDrag || showsWay) {
       const from = await this.see(() => this.eyes.cursor());
-      const all = Math.ceil(Math.hypot(x - from.x, y - from.y) / DRAG_STEP_PX);
+      // A second mouse that was not used yet is nowhere, so there is no way to show
+      const all = !from ? 0 : Math.ceil(Math.hypot(x - from.x, y - from.y) / DRAG_STEP_PX);
       const steps = isDrag ? all : Math.min(all, MAX_WAY_STEPS);
       for (let i = 1; i < steps; i++) {
         await this.hands.passBy(Math.round(from.x + ((x - from.x) * i) / steps), Math.round(from.y + ((y - from.y) * i) / steps));

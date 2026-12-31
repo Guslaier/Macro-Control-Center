@@ -5,7 +5,7 @@
 
 ## ⚡ Overview
 
-**Macro Control Center** records, edits and runs keyboard macros. They run on a separate ESP32 board, or without one in three other [modes](#-four-modes). **Flows** go one step further: they look for a picture on the screen and then click, type or run a macro.
+**Macro Control Center** records, edits and runs keyboard and mouse macros. They run on a separate ESP32 board, or without one in three other [modes](#-four-modes). **Flows** go one step further: they look for a picture on the screen and then click, type or run a macro.
 
 > **Online games:** many of them ban accounts that use macros, and running the macro on separate hardware does not prevent that. Anti-cheat software can also judge how the input behaves, not only which programs are running. Do not use this in games that forbid macros.
 
@@ -29,7 +29,7 @@ In the last two modes a second mouse pointer shows where the app is working.
 
 ### 🔌 Why a Separate Board?
 - **Nothing to Install**: The PC that gets the keys sees a standard Bluetooth keyboard and mouse, so it needs no extra software or drivers.
-- **Steady Timing**: The board times every step itself, so a busy PC does not slow the macro down.
+- **Steady Timing**: The board times every step of a keyboard macro itself, so a busy PC does not slow it down. Macros with mouse steps are played by the app.
 - **Bluetooth Name**: The board appears as **Logitech MX Keys Wireless** (Vendor ID `0x046D`, Product ID `0xB35B`). It is not a Logitech product and has no connection with Logitech.
 
 ```
@@ -82,6 +82,10 @@ In the last two modes a second mouse pointer shows where the app is working.
 ### 2. Client Desktop Application (`client/`)
 - **Four pages**: *Run* lists all macros and flows, and the one you choose there is what *Start* and `F6` run. *Macro* and *Flow* only build them (*Use this macro* / *Use this flow* chooses one from there), *Settings* holds the rest.
 - **One choice for every page**: Start, Pause and Stop stay at the bottom of every page and always show the chosen macro or flow. The app remembers it for the next start.
+- **Mouse Steps**: *+ Mouse* on the Macro page adds clicks (left, right, middle), wheel scrolling and *Go to a spot on the screen*. A mouse button can also be held and released like a key. To choose a spot, press *Choose a spot* and put the mouse there: the app takes the place after 5 seconds, in any window.
+  - The board can only store keys, so the app plays these macros itself and has to stay open. Nothing is written to the board, and a board needs firmware 2.2.0.
+  - The macro waits while this app is in front or under the mouse, so it never clicks its own buttons. In front of a well-known competitive online game it ends.
+  - A spot is a place on the screen, not in a window. If the window may move, or for MuMu, use a flow.
 - **Display Size**: Opens at 120%. Choose 100% to 150% in Settings, or press `Ctrl +`, `Ctrl -` and `Ctrl 0`.
 - **Thai and English**: The `TH/EN` button at the top, or *Language* in Settings, switches every window at once, even while a macro runs. Key names stay in English. The app starts in English until you choose.
 - **Floating Panel**: A small always-on-top panel (button next to Minimize, also shown while a macro runs) with the state, Pause and Stop.
@@ -252,7 +256,7 @@ Keep the DTR and RTS lines off when you open the port with another program. On b
 
 The `SYNC` JSON has `p` name, `m` mode (`inf`, `count`, `once`), `tl` loops, `mp` rest interval and `s` steps. A step has `a` action (`TAP`, `DOWN`, `UP`, `DELAY`), `k` key code, `d` milliseconds and `j` variation. Left-out fields mean `TAP`, `0`, `50` and `0`.
 
-The app also works with the original 2.0 firmware, limited to 2 KB per macro. Flows need 2.2.0.
+The app also works with the original 2.0 firmware, limited to 2 KB per macro. Flows and mouse steps need 2.2.0.
 
 ### Without a board
 `VirtualBoard.exe --mode pc|window|mumu` speaks the same protocol on its standard input and output, so the rest of the app does not notice the difference. It adds two things:

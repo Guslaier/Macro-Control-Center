@@ -427,6 +427,10 @@ fieldset:disabled .segmented { opacity: 0.5; }
 .step-key-set:hover { background: var(--hover); }
 .step-none { color: var(--text-3); font-size: 11px; padding-left: 7px; }
 .step-instant { grid-column: span 2; }
+.step-mouse { grid-column: span 3; display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 12px; color: var(--text-2); white-space: nowrap; }
+.step-mouse label { display: flex; align-items: center; gap: 4px; }
+.step-mouse input { width: 58px; }
+.step-mouse .btn { height: 26px; padding: 0 8px; }
 .step-actions { display: flex; opacity: 0.55; }
 .step-row:hover .step-actions, .step-actions:focus-within { opacity: 1; }
 .step-actions .btn { width: 26px; height: 26px; }

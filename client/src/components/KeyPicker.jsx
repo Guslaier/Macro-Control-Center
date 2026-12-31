@@ -1,17 +1,17 @@
 import React, { useState, useEffect } from 'react';
 import { X } from 'lucide-react';
-import { getKeysByCategory, resolveKeyFromEvent } from '../services/keyCatalog.js';
+import { getKeysByCategory, keyName, resolveKeyFromEvent } from '../services/keyCatalog.js';
 import { t } from '../services/language.js';
 
 const GROUP_TITLES = {
   MODIFIER: 'Ctrl, Alt, Shift, Win', NAVIGATION: 'Arrows and paging', CONTROL: 'Editing and control', LETTER: 'Letters',
-  NUMBER: 'Numbers', FUNCTION: 'Function keys', NUMPAD: 'Number pad', PUNCTUATION: 'Symbols'
+  MOUSE: 'Mouse buttons', NUMBER: 'Numbers', FUNCTION: 'Function keys', NUMPAD: 'Number pad', PUNCTUATION: 'Symbols'
 };
 const GROUPS = getKeysByCategory();
 
-const matches = (key, query) => [key.id, key.label, key.hex, ...(key.aliases || [])].some((text) => text.toLowerCase().includes(query));
+const matches = (key, query) => [key.id, key.label, keyName(key), key.hex, ...(key.aliases || [])].some((text) => text.toLowerCase().includes(query));
 
-export function KeyPicker({ isOpen, onClose, onSelectKey, currentKey }) {
+export function KeyPicker({ isOpen, onClose, onSelectKey, currentKey, withMouse = false }) {
   const [search, setSearch] = useState('');
 
   useEffect(() => {
@@ -47,6 +47,7 @@ export function KeyPicker({ isOpen, onClose, onSelectKey, currentKey }) {
 
   const query = search.trim().toLowerCase();
   const groups = GROUPS
+    .filter((g) => withMouse || g.key !== 'MOUSE')
     .map((g) => ({ ...g, items: query ? g.items.filter((key) => matches(key, query)) : g.items }))
     .filter((g) => g.items.length > 0);
 
@@ -68,8 +69,8 @@ export function KeyPicker({ isOpen, onClose, onSelectKey, currentKey }) {
               <h3>{t(GROUP_TITLES[group.key] || group.title)}</h3>
               <div className="picker-group">
                 {group.items.map((key) => (
-                  <button key={key.id} type="button" className="cap" aria-pressed={currentKey === key.id} data-key={key.id} title={`${key.label} (${key.hex})`} onClick={() => { onSelectKey(key.id); onClose(); }}>
-                    {key.label}
+                  <button key={key.id} type="button" className="cap" aria-pressed={currentKey === key.id} data-key={key.id} title={key.category === 'MOUSE' ? undefined : `${key.label} (${key.hex})`} onClick={() => { onSelectKey(key.id); onClose(); }}>
+                    {keyName(key)}
                   </button>
                 ))}
               </div>

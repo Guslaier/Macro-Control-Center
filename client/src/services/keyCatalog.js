@@ -1,4 +1,6 @@
 // Master Key Catalog with explicit BleKeyboard / HID byte codes
+import { t } from './language.js';
+
 export const KEY_DEFINITIONS = [
   // Modifiers (Discrete Left and Right codes)
   { id: 'L_ALT', label: 'L-Alt', code: 0x82, category: 'MODIFIER', aliases: ['ALT', 'LALT', 'LEFTALT', 'ALTLEFT'] },
@@ -91,7 +93,12 @@ export const KEY_DEFINITIONS = [
   { id: '`', label: '`', code: 0x60, category: 'PUNCTUATION', aliases: ['BACKQUOTE'] },
   { id: ',', label: ',', code: 0x2C, category: 'PUNCTUATION', aliases: ['COMMA'] },
   { id: '.', label: '.', code: 0x2E, category: 'PUNCTUATION', aliases: ['PERIOD'] },
-  { id: '/', label: '/', code: 0x2F, category: 'PUNCTUATION', aliases: ['SLASH'] }
+  { id: '/', label: '/', code: 0x2F, category: 'PUNCTUATION', aliases: ['SLASH'] },
+
+  // Mouse buttons can be tapped and held like keys. A key code is one byte, so nothing takes these for a key.
+  { id: 'MOUSE_LEFT', label: 'Left mouse', code: 0x101, category: 'MOUSE' },
+  { id: 'MOUSE_RIGHT', label: 'Right mouse', code: 0x102, category: 'MOUSE' },
+  { id: 'MOUSE_MIDDLE', label: 'Middle mouse', code: 0x104, category: 'MOUSE' }
 ];
 
 // Attach formatted hex string
@@ -251,6 +258,16 @@ export function resolveKeyFromEvent(e) {
   return resolveKey(e.key);
 }
 
+/** 1 left, 2 right, 4 middle, or 0 for a key */
+export const mouseButtonOf = (code) => (LOOKUP_BY_CODE.get(code)?.category === 'MOUSE' ? code & 0xFF : 0);
+
+/** What a key is called on screen */
+export function keyName(key) {
+  if (key.id === 'MOUSE_LEFT') return t('Left mouse');
+  if (key.id === 'MOUSE_RIGHT') return t('Right mouse');
+  return key.id === 'MOUSE_MIDDLE' ? t('Middle mouse') : key.label;
+}
+
 /**
  * Get all keys grouped by category for UI Key Picker
  */
@@ -263,7 +280,8 @@ export function getKeysByCategory() {
     { key: 'NUMBER', title: 'Number Row (0 - 9)' },
     { key: 'FUNCTION', title: 'Function Keys (F1 - F12)' },
     { key: 'NUMPAD', title: 'Numpad Keys' },
-    { key: 'PUNCTUATION', title: 'Symbols & Punctuation' }
+    { key: 'PUNCTUATION', title: 'Symbols & Punctuation' },
+    { key: 'MOUSE', title: 'Mouse buttons' }
   ];
 
   return categories.map(cat => ({
