@@ -5,7 +5,7 @@ import { setLanguage, t, useLanguage } from '../services/language.js';
 
 const TABS = [
   ['dashboard', 'Run'],
-  ['editor', 'Edit'],
+  ['editor', 'Macro'],
   ['flow', 'Flow'],
   ['settings', 'Settings']
 ];

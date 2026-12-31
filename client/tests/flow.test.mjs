@@ -124,6 +124,77 @@ test('the mouse gets around the corners between two screens', async () => {
   }
 });
 
+/** The mouse of this PC: it can be put anywhere, and shows its way */
+function exactWorld(options, fields = {}) {
+  const w = world(options);
+  w.trail = [];
+  Object.assign(w.runner.hands, {
+    showsWay: true,
+    moveTo: async (x, y) => {
+      if (!SCREENS.some((s) => inside(s, x, y))) throw new Error(`there is no screen at ${x}, ${y}`);
+      w.cursor = { x, y };
+      w.trail.push([w.t, x, y]);
+      w.onMove?.();
+    },
+    passBy: async (x, y) => {
+      if (SCREENS.some((s) => inside(s, x, y))) w.cursor = { x, y };
+      w.trail.push([w.t, x, y]);
+      w.onMove?.();
+    },
+    move: async (dx, dy) => { w.cursor = { x: w.cursor.x + dx, y: w.cursor.y + dy }; w.trail.push([w.t, w.cursor.x, w.cursor.y]); }
+  }, fields);
+  w.onAct = ([what, , way]) => { if (what === 'button' && way === 'down') w.pressedAt ??= w.t; };
+  return w;
+}
+
+test('games see the mouse of this PC on its way to a click, also when it is there already', async () => {
+  const w = exactWorld({ seen: { 1: { x: -300, y: 200 } } });
+  assert.equal((await w.run(flowOf([IF(1, [click(), click()])]))).ok, true);
+  assert.deepEqual([w.at[0], w.at[2]], [[-250, 215], [-250, 215]]);
+  const first = w.trail.slice(0, -4);
+  assert.ok(first.length >= 20 && first.length <= 30, String(first.length));
+  const jumps = first.slice(1).map(([, x, y], i) => Math.hypot(x - first[i][1], y - first[i][2]));
+  assert.ok(Math.max(...jumps) < 60, `largest jump: ${Math.max(...jumps)}`);
+  assert.deepEqual(w.trail.slice(-3).map(([, x, y]) => [x, y]), [[-251, 215], [-250, 215], [-250, 215]]);
+
+  const hidden = exactWorld({ seen: { 1: { x: -300, y: 200 } } }, { showsWay: false });
+  await hidden.run(flowOf([IF(1, [click()])]));
+  assert.deepEqual(hidden.trail.map(([, x, y]) => [x, y]), [[-250, 215]], 'hidden mice go straight there');
+});
+
+test('the way of the mouse may lead past places without a screen', async () => {
+  for (const [fx, fy, x, y] of [[-3, -490, 1040, 470], [1900, 0, -595, -164], [-1000, 1400, 900, 500]]) {
+    const w = exactWorld({ seen: { 1: { x: x - 20, y: y - 10, w: 40, h: 20 } } });
+    w.cursor = { x: fx, y: fy };
+    const result = await w.run(flowOf([IF(1, [click()])]));
+    assert.equal(result.ok, true, `${fx},${fy}: ${result.text}`);
+    assert.deepEqual(w.at[0], [x, y]);
+  }
+});
+
+test('a picture that just appeared gets a moment, and is clicked where it came to rest', async () => {
+  const late = exactWorld();
+  late.onSleep = () => {
+    if (late.t > 2000 && late.t < 2200) late.seen[1] = { x: -300, y: 260 };
+    if (late.t >= 2200) late.seen[1] = { x: -300, y: 200 };
+  };
+  await late.run(flowOf([IF(1, [click()], [], { waitMs: 10000 })]));
+  assert.deepEqual(late.at[0], [-250, 215]);
+  assert.ok(late.pressedAt >= 2400 && late.pressedAt < 4500, String(late.pressedAt));
+
+  const there = exactWorld({ seen: { 1: { x: -300, y: 200 } } });
+  await there.run(flowOf([IF(1, [click()], [], { waitMs: 10000 })]));
+  assert.ok(there.pressedAt < 1200, `no wait when it was there from the start: ${there.pressedAt}`);
+});
+
+test('stopping on the way to a click: it never clicks', async () => {
+  const w = exactWorld({ seen: { 1: { x: -300, y: 200 } } });
+  w.onMove = () => { if (w.trail.length === 5) w.runner.stop(); };
+  await w.run(flowOf([IF(1, [click()])]));
+  assert.deepEqual(w.did, ['start', 'stop']);
+  assert.equal(w.trail.length, 5);
+});
+
 test('the stop key works with every modifier the board may be holding', () => {
   const { stopVariants } = createRequire(import.meta.url)('../electron/stopKeys.cjs');
   const all = stopVariants('F8');

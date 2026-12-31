@@ -287,6 +287,12 @@ function createFinder({ imagesDir, isOwnProcess, hideOverlayFromCapture, returnT
       return unused.length;
     },
 
+    /** Shows what a flow does in the terminal too, for an app that was started from one */
+    note(text) {
+      if (typeof text === 'string') console.log('[Flow]', text.slice(0, 300));
+      return true;
+    },
+
     setRunning(on) {
       isRunning = !!on;
       if (!picker) hideOverlayFromCapture(isRunning);

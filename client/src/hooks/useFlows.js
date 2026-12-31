@@ -46,7 +46,7 @@ export function useFlows() {
     clearTimeout(timer.current);
     timer.current = setTimeout(flush, SAVE_DELAY_MS);
   };
-  const current = () => flowsRef.current.find((f) => f.id === activeRef.current);
+  const current = (id = activeRef.current) => flowsRef.current.find((f) => f.id === id);
   const replace = (next) => change(flowsRef.current.map((f) => (f.id === next.id ? next : f)));
 
   /** edit(fields or (flow) => flow, group). Edits of the same group shortly after each other undo as one. */

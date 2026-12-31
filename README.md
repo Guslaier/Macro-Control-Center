@@ -80,7 +80,8 @@ In the last two modes a second mouse pointer shows where the app is working.
   - BLE Disconnection Watchdog: Automatically halts macro and clears all pressed keys if BLE connection is lost.
 
 ### 2. Client Desktop Application (`client/`)
-- **Four pages**: *Run* shows the selected macro as a row of keycaps and lists all macros, *Edit* changes them, *Flow* builds flows, *Settings* holds the rest. Start, Pause and Stop stay at the bottom of every page.
+- **Four pages**: *Run* lists all macros and flows, and the one you choose there is what *Start* and `F6` run. *Macro* and *Flow* only build them (*Use this macro* / *Use this flow* chooses one from there), *Settings* holds the rest.
+- **One choice for every page**: Start, Pause and Stop stay at the bottom of every page and always show the chosen macro or flow. The app remembers it for the next start.
 - **Display Size**: Opens at 120%. Choose 100% to 150% in Settings, or press `Ctrl +`, `Ctrl -` and `Ctrl 0`.
 - **Thai and English**: The `TH/EN` button at the top, or *Language* in Settings, switches every window at once, even while a macro runs. Key names stay in English. The app starts in English until you choose.
 - **Floating Panel**: A small always-on-top panel (button next to Minimize, also shown while a macro runs) with the state, Pause and Stop.
@@ -97,7 +98,7 @@ A flow is a list of blocks for one chosen window, or for the MuMu player. With t
 1. Choose the window, press *Add* and then *If a picture is there* or *Wait for a picture*.
 2. Drag a frame around the button on the frozen screen. Drag a second one near it to be safer: the flow then only acts when both are there, in the same place next to each other.
 3. Fill *Then* and *Otherwise* with blocks: click, move, drag, scroll, key, wait, run a macro, repeat, another picture, or stop.
-4. Press *Test* to see what is found and how well it fits, and *Try without clicking* to go through the flow without pressing anything. Then press *Start*.
+4. Press *Test* to see what is found and how well it fits, and *Try without clicking* to go through the flow without pressing anything. Then press *Use this flow* and *Start*.
 
 - **How it finds things**: Template matching on outlines, on this PC. There is no text recognition (OCR) and nothing is uploaded. A word works when you capture it as a picture, in any language.
 - **Conditions**: Several pictures with *and* / *or*, *is there* / *is not there*, a minimum score, a search area, and an optional color check.
@@ -260,6 +261,7 @@ The app also works with the original 2.0 firmware, limited to 2 KB per macro. Fl
 | :--- | :--- |
 | `AIM:{json}` | Where the keys and clicks go: `process` for a window, or `root`, `player`, `window` and `screen` for MuMu. |
 | `DO:<n> MOVETO <x> <y>` | Moves the pointer straight to a place: pixels on the screen, or in the picture of the MuMu player. |
+| `DO:<n> PASSBY <x> <y>` | The same for a place on the way, which may lie between two screens. |
 
 It also releases everything and ends when its input is closed. More error codes: `BLOCKED`, `NEEDS_ADMIN`, `NO_TARGET`, `NO_WINDOW`, `MINIMIZED`, `NO_PLAYER`, `LEFT_ONLY`.
 
@@ -269,7 +271,7 @@ It also releases everything and ends when its input is closed. More error codes:
 
 | Shortcut | Action | Description |
 | :--- | :--- | :--- |
-| **`F6`** | Toggle Run / Stop | Starts or stops the selected macro. On the *Flow* page it starts or stops the flow. |
+| **`F6`** | Toggle Run / Stop | Starts or stops the macro or flow that is chosen on the *Run* page, whichever page is open. |
 | **`F7`** | Toggle Pause / Resume | Pauses or resumes execution mid-loop. |
 | **`F8`** | Emergency Stop | Hard failsafe: immediately stops the macro or flow and releases all keys and mouse buttons. Also works while a macro or flow holds Ctrl, Alt, Shift or Win. |
 | **`GPIO 0`** | Hardware Kill Switch | Physical `BOOT` button on ESP32 board for emergency stop. Only in the board mode. |

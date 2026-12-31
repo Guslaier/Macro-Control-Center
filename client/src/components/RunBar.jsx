@@ -29,7 +29,7 @@ export function RunBar({ profile, telemetry, connection, session, isGuardPaused,
     <footer className={`run-bar ${mood}`}>
       <div className="run-progress"><i style={{ width: `${percent}%` }} /></div>
       <div className="run-info">
-        <strong id="run-macro-name" className="ellipsis">{profile.name}</strong>
+        <div className="run-name"><span className="run-kind">{t('Macro')}</span><strong id="run-macro-name" className="ellipsis">{profile.name}</strong></div>
         <span id="run-state" className="run-state num" role="status"><i className="state-dot" /> <span className="ellipsis">{text}</span></span>
       </div>
       {!isRunning && !isPaused && (

@@ -14,6 +14,7 @@ import { BACKUP_TYPE, downloadJson, profileStorage } from './services/profileSto
 import { flowControl } from './services/flowControl.js';
 import { flowStorage } from './services/flowStorage.js';
 import { analyzeFlow } from './services/flowModel.js';
+import { runTarget } from './services/runTarget.js';
 import { shortcutSettings, shortcutFromEvent } from './services/shortcutSettings.js';
 import { focusGuardService } from './services/focusGuardService.js';
 import { isHiddenMode, modeInfo } from './services/inputMode.js';
@@ -58,12 +59,16 @@ export function App() {
   const [flowRun, setFlowRun] = useState({ state: flowControl.state, lines: flowControl.lines });
   const flowProblems = useMemo(() => analyzeFlow(flowStore.flow, { profiles, mode: connection.mode }), [flowStore.flow, profiles, connection.mode, language]);
 
+  // F6 and Start run runFlow if there is one, otherwise targetProfile. The page that is open does not matter.
   const targetProfile = profiles.find((p) => p.id === targetProfileId) || profiles[0];
+  const [runFlowId, setRunFlowId] = useState(() => runTarget.load(targetProfile, flowStore.flow));
+  const runFlow = (api?.flow && flowStore.flows.find((f) => f.id === runFlowId)) || null;
+  const runFlowProblems = useMemo(() => (runFlow ? analyzeFlow(runFlow, { profiles, mode: connection.mode }) : []), [runFlow, profiles, connection.mode, language]);
   const editorProfile = profiles.find((p) => p.id === editorProfileId) || profiles[0];
 
   // Hotkeys and hardware events fire at any time, so they read the latest values from here
   const latest = useRef({});
-  latest.current = { telemetry, targetProfile, profiles, currentTab, flowStore };
+  latest.current = { telemetry, targetProfile, runFlow, profiles, flowStore };
   const editorDirtyRef = useRef(false);
   const startRef = useRef({ busy: false, cancelled: false });
 
@@ -76,10 +81,10 @@ export function App() {
         setLogs((prev) => appendLog(prev, entry));
         if (entry.notify) toast(entry.type === 'ERR' ? 'error' : 'info', entry.text);
       }),
-      // The board is up: make sure it holds the macro that is shown as the target
+      // The board is up: make sure it holds the macro that Start runs. Flows are not kept on the board.
       serialManager.onReady(async () => {
-        const profile = latest.current.targetProfile;
-        if (!profile || profile.steps.length === 0) return;
+        const { targetProfile: profile, runFlow: chosenFlow } = latest.current;
+        if (chosenFlow || !profile || profile.steps.length === 0) return;
         if (serialManager.isActive()) await serialManager.stopAndWait();
         const res = await serialManager.syncProfile(profile);
         if (res.ok) serialManager.addLog('SYSTEM', t('"{0}" is loaded.', profile.name));
@@ -141,12 +146,12 @@ export function App() {
   }, []);
 
   // --- Flows ---
-  const startFlow = useCallback(async (isDry = false) => {
+  const startFlow = useCallback(async (id, isDry = false) => {
     document.activeElement?.blur?.(); // lets a number field that is still being typed in finish
     await null;
     const { flowStore: store, profiles: macros, telemetry: board } = latest.current;
-    const flow = store.latest();
-    if (flowControl.state.isActive) return;
+    const flow = store.latest(id);
+    if (!flow || flowControl.state.isActive) return;
     if (startRef.current.busy || isActiveState(board.state)) {
       toast('error', t('Stop the running macro first.'));
       return;
@@ -168,9 +173,8 @@ export function App() {
     else api?.hideOverlay();
   }, [flowRun.state.isActive]);
   useEffect(() => {
-    const { isActive, name, mode, isDry, round } = flowRun.state;
+    const { isActive, name, process, mode, isDry, round } = flowRun.state;
     const text = flowRun.lines.at(-1)?.text || '';
-    const process = flowStore.flow.process;
     api?.publish({ type: 'flow', flow: isActive ? { name, mode, isDry, round, text, process } : null });
   }, [flowRun]);
 
@@ -194,7 +198,7 @@ export function App() {
 
   const handleToggleRun = useCallback(() => {
     if (flowControl.state.isActive || startRef.current.busy || isActiveState(latest.current.telemetry.state)) handleStop();
-    else if (latest.current.currentTab === 'flow') startFlow();
+    else if (latest.current.runFlow) startFlow(latest.current.runFlow.id);
     else handleStart();
   }, [handleStart, handleStop, startFlow]);
 
@@ -338,29 +342,42 @@ export function App() {
     else if (!res.unchanged) toast('success', serialManager.isBoard ? t('"{0}" is loaded on the board.', profile.name) : t('"{0}" is ready to run.', profile.name));
   };
 
-  const switchTarget = async (profile) => {
-    if (isActiveState(latest.current.telemetry.state)) {
-      const confirmed = await askConfirm({
-        title: t('Macro is running'),
-        message: t('Stop the running macro and switch to "{0}"?', profile.name),
-        confirmLabel: t('Stop and switch')
-      });
-      if (!confirmed) return false;
-      startRef.current.cancelled = true;
-      if (!(await serialManager.stopAndWait())) {
-        toast('error', t('{0} did not stop, so the macro was not switched.', serialManager.who));
-        return false;
-      }
-    }
+  // --- Choosing what F6 and Start run ---
+  /** Resolves to true when nothing runs any more, so something else can be chosen */
+  const stopToSwitch = async (name) => {
+    const { state } = flowControl;
+    if (!state.isActive && !isActiveState(latest.current.telemetry.state)) return true;
+    const confirmed = await askConfirm({
+      title: t('Stop and switch'),
+      message: t('"{0}" is running. Stop it and switch to "{1}"?', state.isActive ? state.name : latest.current.targetProfile.name, name),
+      confirmLabel: t('Stop and switch')
+    });
+    if (!confirmed) return false;
+    startRef.current.cancelled = true;
+    if ((await flowControl.stopAndWait()) && (await serialManager.stopAndWait())) return true;
+    toast('error', t('{0} did not stop, so nothing was switched.', serialManager.who));
+    return false;
+  };
+  const setRunFlow = (id) => {
+    setRunFlowId(id);
+    runTarget.setFlowId(id);
+  };
+  const switchToMacro = async (profile) => {
+    if (!(await stopToSwitch(profile.name))) return;
+    setRunFlow(null);
     setTargetProfileId(profile.id);
     profileStorage.setActiveProfileId(profile.id);
     await loadOnBoard(profile);
-    return true;
+  };
+  const switchToFlow = async (flow) => {
+    if (await stopToSwitch(flow.name)) setRunFlow(flow.id);
   };
 
-  const handleSelectTargetProfile = (id) => {
-    const profile = profiles.find((p) => p.id === id);
-    if (profile && id !== targetProfileId) switchTarget(profile);
+  const handleSelectMacro = (profile) => {
+    if (runFlow || profile.id !== targetProfile.id) switchToMacro(profile);
+  };
+  const handleSelectFlow = (flow) => {
+    if (flow.id !== runFlow?.id) switchToFlow(flow);
   };
 
   const handleSaveProfile = (updated) => {
@@ -371,7 +388,7 @@ export function App() {
     const saved = profileStorage.updateProfile(updated);
     setProfiles(profileStorage.getProfiles());
     serialManager.addLog('SYSTEM', t('Saved "{0}"', saved.name));
-    if (saved.id === targetProfileId && connection.isReady && saved.steps.length > 0) loadOnBoard(saved);
+    if (!runFlow && saved.id === targetProfileId && connection.isReady && saved.steps.length > 0) loadOnBoard(saved);
     else toast('success', t('Saved "{0}".', saved.name));
     return saved;
   };
@@ -415,7 +432,28 @@ export function App() {
     const remaining = profileStorage.deleteProfile(id);
     setProfiles(remaining);
     if (editorProfileId === id) setEditorProfileId(remaining[0].id);
-    if (targetProfileId === id) switchTarget(remaining[0]);
+    if (targetProfileId !== id) return;
+    if (!runFlow) switchToMacro(remaining[0]);
+    else {
+      setTargetProfileId(remaining[0].id);
+      profileStorage.setActiveProfileId(remaining[0].id);
+    }
+  };
+
+  // --- Flows on the Run and Flow pages ---
+  const openFlow = (id) => {
+    if (id !== flowStore.flow.id) flowStore.select(id);
+    setCurrentTab('flow');
+  };
+  const createFlowAndOpen = () => {
+    flowStore.create();
+    setCurrentTab('flow');
+  };
+  const handleDeleteFlow = (flow) => {
+    flowStore.remove(flow.id);
+    if (flow.id !== runFlow?.id) return;
+    setRunFlow(null);
+    toast('info', t('Start now runs the macro "{0}".', targetProfile.name));
   };
 
   const handleImport = async (text) => {
@@ -453,7 +491,7 @@ export function App() {
     }
   };
 
-  const isFlowBarShown = flowRun.state.isActive || (currentTab === 'flow' && !isActiveState(telemetry.state));
+  const isFlowBarShown = flowRun.state.isActive || (runFlow && !isActiveState(telemetry.state));
 
   const handleConnectHardware = async (portName) => {
     const ok = await serialManager.connectHardware(portName);
@@ -483,9 +521,17 @@ export function App() {
             onClearLogs={() => setLogs([])}
             profile={targetProfile}
             profiles={profiles}
-            onSelectProfile={handleSelectTargetProfile}
+            flow={runFlow}
+            flows={api?.flow ? flowStore.flows : []}
+            flowState={flowRun.state}
+            flowLines={flowRun.lines}
+            flowProblems={runFlowProblems}
+            onSelectProfile={handleSelectMacro}
             onEditProfile={openInEditor}
             onCreateProfile={createAndOpen}
+            onSelectFlow={handleSelectFlow}
+            onEditFlow={openFlow}
+            onCreateFlow={createFlowAndOpen}
             onConnectHardware={handleConnectHardware}
             onUsePc={() => handleModeChange('pc')}
             onOpenSettings={() => setCurrentTab('settings')}
@@ -498,13 +544,13 @@ export function App() {
             key={editorProfile.id}
             isVisible={currentTab === 'editor'}
             profile={editorProfile}
-            targetProfileId={targetProfile.id}
+            targetProfileId={runFlow ? null : targetProfile.id}
             telemetry={telemetry}
             limits={connection.limits}
             profiles={profiles}
             onDirtyChange={handleDirtyChange}
             onSaveProfile={handleSaveProfile}
-            onUseAsTarget={switchTarget}
+            onUseAsTarget={switchToMacro}
             onSelectProfile={setEditorProfileId}
             onCreateProfile={handleCreateProfile}
             onDuplicateProfile={handleDuplicateProfile}
@@ -522,6 +568,11 @@ export function App() {
             state={flowRun.state}
             lines={flowRun.lines}
             problems={flowProblems}
+            isChosen={flowStore.flow.id === runFlow?.id}
+            runFlowId={runFlow?.id}
+            onUse={handleSelectFlow}
+            onTry={(flow) => startFlow(flow.id, true)}
+            onDelete={handleDeleteFlow}
             onExport={handleExportFlow}
             onImport={handleImport}
           />
@@ -544,12 +595,11 @@ export function App() {
 
       {isFlowBarShown ? (
         <FlowRunBar
-          flow={flowStore.flow}
+          flow={runFlow}
           state={flowRun.state}
-          problem={flowProblems[0]?.text}
+          problem={runFlowProblems[0]?.text}
           connection={connection}
-          onStart={() => startFlow()}
-          onTry={() => startFlow(true)}
+          onStart={() => startFlow(runFlow.id)}
           onPause={handlePause}
           onResume={handleResume}
           onStop={handleStop}

@@ -17,7 +17,7 @@ import { LANGUAGES, setLanguage, t, useLanguage } from '../services/language.js'
 
 const CUSTOM_PORT = '__custom__';
 const HOTKEY_HELP = {
-  toggleRun: 'Starts the selected macro, or stops it.',
+  toggleRun: 'Starts what is chosen on the Run page, or stops it. Works the same on every page.',
   togglePause: 'Pauses the macro and carries on from the same step.',
   emergencyStop: 'Stops at once and lets go of every key.'
 };

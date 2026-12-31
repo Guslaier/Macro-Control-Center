@@ -508,7 +508,7 @@ export function MacroEditor({
         <button id="btn-save-profile" type="button" className={`btn ${isDirty && isTarget ? 'primary' : ''}`} onClick={save} disabled={isLocked || !isDirty} title={t('Save (Ctrl+S)')}>{t('Save')}</button>
         {isTarget
           ? <span id="badge-armed-target" hidden />
-          : <button id="btn-use-as-target" type="button" className="btn primary" onClick={saveAndUse} title={t('Save this macro and make it the one that Start runs')}>{t('Use this macro')}</button>}
+          : <button id="btn-use-as-target" type="button" className="btn primary" onClick={saveAndUse} title={t('Save this macro and make it the one that Start and the hotkey run')}>{t('Use this macro')}</button>}
         <button id="btn-create-profile" type="button" className="btn icon" onClick={async () => { if (await confirmLosingEdits()) onCreateProfile(); }} aria-label={t('New macro')} title={t('New macro')}><Plus size={15} /></button>
         <Menu id="btn-macro-menu" label={t('More actions')}>
           <button id="btn-duplicate-current-profile" type="button" onClick={async () => { if (await confirmLosingEdits()) onDuplicateProfile(draft.id); }}><Copy size={14} /> {t('Duplicate')}</button>

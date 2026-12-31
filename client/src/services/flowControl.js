@@ -5,6 +5,7 @@ import { isHiddenMode } from './inputMode.js';
 import { t } from './language.js';
 
 const MAX_LOG = 300;
+const STOP_TIMEOUT_MS = 3000;
 const api = () => window.electronAPI?.flow;
 
 // Finder calls answer { ok, result } or { ok: false, code, error }
@@ -37,14 +38,19 @@ const nothing = async () => {};
 const dryHands = { isDry: true, start: nothing, key: nothing, move: nothing, button: nothing, wheel: nothing, release: nothing, stop: nothing };
 
 // Without a board the mouse can be put exactly where it should be
-const exactHands = (flow, mouse) => ({
+const exactHands = (flow, mouse, mode) => ({
   ...boardHands,
+  showsWay: mode === 'pc', // the board moves the real mouse too, but it is slow enough by itself
   start: async () => {
     await serialManager.aim(flow.process);
     must(await serialManager.startLive());
   },
   moveTo: async (x, y) => {
     must(await serialManager.live('MOVETO', x, y));
+    Object.assign(mouse, { x, y });
+  },
+  passBy: async (x, y) => {
+    must(await serialManager.live('PASSBY', x, y));
     Object.assign(mouse, { x, y });
   }
 });
@@ -66,7 +72,7 @@ const hiddenEyes = (mouse) => {
 /** MuMu has no window to choose, so a flow without one can run there too */
 export const flowForMode = (flow, mode) => (mode === 'mumu' ? { ...flow, process: 'MuMu' } : flow);
 
-const IDLE = { isActive: false, isDry: false, flowId: null, name: '', mode: 'idle', blockId: null, round: 0, startedAt: 0 };
+const IDLE = { isActive: false, isDry: false, flowId: null, name: '', process: '', mode: 'idle', blockId: null, round: 0, startedAt: 0, endedAt: 0 };
 
 class FlowControl {
   constructor() {
@@ -91,6 +97,7 @@ class FlowControl {
 
   log(entry) {
     this.lines = [...this.lines.slice(1 - MAX_LOG), { ...entry, id: `${Date.now()}_${Math.random()}`, time: new Date().toLocaleTimeString() }];
+    api()?.note(entry.text);
     this.notify();
   }
 
@@ -107,7 +114,7 @@ class FlowControl {
     const toRun = flowForMode(flow, mode);
     this.runner = new FlowRunner({
       eyes: isHiddenMode(mode) ? hiddenEyes(mouse) : screenEyes,
-      hands: isDry ? dryHands : mode === 'board' ? boardHands : exactHands(toRun, mouse),
+      hands: isDry ? dryHands : mode === 'board' ? boardHands : exactHands(toRun, mouse, mode),
       profiles,
       onLog: (entry) => this.log(entry),
       onChange: (change) => {
@@ -116,20 +123,30 @@ class FlowControl {
       }
     });
     this.lines = [];
-    this.state = { ...IDLE, isActive: true, isDry, flowId: flow.id, name: flow.name, mode: 'run', startedAt: Date.now() };
+    this.state = { ...IDLE, isActive: true, isDry, flowId: flow.id, name: flow.name, process: flow.process, mode: 'run', startedAt: Date.now() };
     this.log({ type: 'start', text: isDry ? t('Trying it out. Nothing is really pressed or clicked.') : t('Started.'), blockId: null });
     api().setRunning(true);
     try {
       return await this.runner.run(toRun);
     } finally {
       this.runner = null;
-      this.state = IDLE;
+      // Which flow it was, its rounds and its time stay on the Run page
+      this.state = { ...this.state, isActive: false, mode: 'idle', blockId: null, endedAt: Date.now() };
       this.notify();
       api().setRunning(false);
     }
   }
 
   stop(message = t('Stopped.')) { this.runner?.stop(message); }
+
+  /** False when it is still running after a while */
+  async stopAndWait() {
+    this.stop();
+    const deadline = Date.now() + STOP_TIMEOUT_MS;
+    while (this.runner && Date.now() < deadline) await new Promise((r) => setTimeout(r, 20));
+    return !this.runner;
+  }
+
   pause() { this.runner?.pause(); }
   resume() { this.runner?.resume(); }
 }

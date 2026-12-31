@@ -22,6 +22,9 @@ const MIN_ROUND_MS = 50;     // an empty loop must not use all of the processor
 const MACRO_STEP_GAP_MS = 5; // same as the board
 const DRAG_STEP_PX = 30;     // for hands that can put the mouse exactly somewhere
 const DRAG_STEP_MS = 10;
+const MAX_WAY_STEPS = 25;    // on the way to a click
+const NUDGE_MS = 15;         // long enough for a game to notice each one
+const APPEAR_MS = 400;       // what only just appeared may still be moving, and not react yet
 const NOT_THERE = new Set(['NOT_FRONT', 'NO_WINDOW', 'MINIMIZED', 'NO_PLAYER']); // the window may come back
 const LOWER_FOR_RECHECK = 0.1; // the button may look a little different under the mouse
 const RECHECK_REACH = 8;
@@ -226,11 +229,18 @@ export class FlowRunner {
     const startedAt = this.now();
     const awayBefore = this.awayMs;
     let result;
+    let hasWaited = false;
     for (;;) {
       result = await this.look(query);
       const waited = this.now() - startedAt - (this.awayMs - awayBefore);
       if (result.met || waited >= block.waitMs) break;
+      hasWaited = true;
       await this.nap(Math.min(POLL_MS, block.waitMs - waited));
+    }
+    if (result.met && hasWaited && this.hands.showsWay) {
+      await this.rest(APPEAR_MS);
+      const later = await this.look(query);
+      if (later.met) result = later;
     }
     const scores = result.scores.map((s, i) => t('picture {0}: {1}', i + 1, percent(s))).join(', ');
     this.log(result.met ? t('Yes ({0})', scores) : t('No ({0})', scores), result.met ? 'yes' : 'no');
@@ -393,20 +403,32 @@ export class FlowRunner {
 
   /**
    * For hands that can put the mouse exactly somewhere. While a button is down it takes a way there,
-   * because programs only follow a drag that they see moving.
+   * because programs only follow a drag that they see moving. Games are like that with every click:
+   * they miss a mouse that is suddenly somewhere else, so `showsWay` asks for a way each time.
    */
   async putAt(x, y) {
     await this.gate();
-    if (this.button) {
+    const isDrag = !!this.button;
+    const showsWay = !isDrag && this.hands.showsWay;
+    if (isDrag || showsWay) {
       const from = await this.see(() => this.eyes.cursor());
-      const steps = Math.ceil(Math.hypot(x - from.x, y - from.y) / DRAG_STEP_PX);
+      const all = Math.ceil(Math.hypot(x - from.x, y - from.y) / DRAG_STEP_PX);
+      const steps = isDrag ? all : Math.min(all, MAX_WAY_STEPS);
       for (let i = 1; i < steps; i++) {
-        await this.hands.moveTo(Math.round(from.x + ((x - from.x) * i) / steps), Math.round(from.y + ((y - from.y) * i) / steps));
+        await this.hands.passBy(Math.round(from.x + ((x - from.x) * i) / steps), Math.round(from.y + ((y - from.y) * i) / steps));
         await this.nap(DRAG_STEP_MS);
         await this.gate();
-        if (!this.button) return; // let go, because the window went away
+        if (isDrag && !this.button) return; // let go, because the window went away
       }
     }
+    await this.hands.moveTo(x, y);
+    if (!showsWay) return;
+    // The mouse may have been there already. A step aside and back shows the game where it is.
+    for (const step of [-1, 1]) {
+      await this.hands.move(step, 0);
+      await this.nap(NUDGE_MS);
+    }
+    await this.gate();
     await this.hands.moveTo(x, y);
   }
 

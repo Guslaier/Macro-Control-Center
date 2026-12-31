@@ -143,3 +143,20 @@ test('opening the port does not look like a press of the BOOT button', () => {
   assert.equal(m.telemetry.state, 'stop');
   assert.match(alerts.join(), /BOOT button/);
 });
+
+test('what Start runs: a macro as before, a flow when only that has something to run, then what was chosen', async () => {
+  const { runTarget } = await import('../src/services/runTarget.js');
+  const { normalizeProfile } = await import('../src/services/macroModel.js');
+  const { normalizeFlow } = await import('../src/services/flowModel.js');
+  const empty = normalizeProfile({ id: 'm', steps: [] });
+  const full = normalizeProfile({ id: 'm', steps: [{ action: 'TAP', key: 'A', duration: 60 }] });
+  const flow = normalizeFlow({ id: 'f', blocks: [{ type: 'WAIT', ms: 100 }] });
+
+  assert.equal(runTarget.load(empty, flow), 'f');
+  assert.equal(runTarget.load(full, flow), 'f'); // steps that are added later do not change the choice
+  runTarget.setFlowId(null);
+  assert.equal(runTarget.load(empty, flow), null); // choosing an empty macro is a choice too
+
+  storage.cache = Object.fromEntries(Object.entries(storage.cache).filter(([key]) => !key.includes('run_flow')));
+  assert.equal(runTarget.load(full, flow), null);
+});

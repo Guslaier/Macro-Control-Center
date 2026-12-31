@@ -91,6 +91,7 @@ abstract class Hands {
     public abstract void Press(Key key, bool isDown);
     public abstract void Button(int button, bool isDown);
     public abstract void MoveTo(int x, int y);
+    public virtual void PassBy(int x, int y) { MoveTo(x, y); } // on the way to somewhere else
     public abstract void Move(int dx, int dy);
     public abstract void Wheel(int amount);
     public virtual void Aim(Dictionary<string, object> at) { }
@@ -186,8 +187,9 @@ class PcHands : Hands {
     }
 
     public override void MoveTo(int x, int y) {
-        int left = GetSystemMetrics(76), top = GetSystemMetrics(77), w = GetSystemMetrics(78), h = GetSystemMetrics(79);
-        Send(Mouse(0xC001, (int)Math.Round((x - left) * 65535.0 / (w - 1)), (int)Math.Round((y - top) * 65535.0 / (h - 1))));
+        Point now = Win.Cursor();
+        if (now.X == x && now.Y == y) return;
+        PassBy(x, y);
         // Rounding can be one pixel off
         for (int i = 0; i < 10; i++) {
             Point at = Win.Cursor();
@@ -199,7 +201,15 @@ class PcHands : Hands {
         if (Math.Abs(end.X - x) > 2 || Math.Abs(end.Y - y) > 2) throw new Fail("NO_MOVE");
     }
 
-    public override void Move(int dx, int dy) { Point at = Win.Cursor(); MoveTo(at.X + dx, at.Y + dy); }
+    // Between two screens of different size there are places without any screen. Windows keeps the mouse
+    // at the edge there, which is fine on the way.
+    public override void PassBy(int x, int y) {
+        int left = GetSystemMetrics(76), top = GetSystemMetrics(77), w = GetSystemMetrics(78), h = GetSystemMetrics(79);
+        Send(Mouse(0xC001, (int)Math.Round((x - left) * 65535.0 / (w - 1)), (int)Math.Round((y - top) * 65535.0 / (h - 1))));
+    }
+
+    // A push, like the board. How far it goes depends on the pointer speed.
+    public override void Move(int dx, int dy) { Send(Mouse(1, dx, dy)); }
     public override void Wheel(int amount) { Check(); Send(Mouse(0x800, 0, 0, amount * 120)); }
 }
 
@@ -931,6 +941,7 @@ class Engine {
                     break;
                 case "MOVE": hands.Move(a, b); break;
                 case "MOVETO": hands.MoveTo(a, b); break;
+                case "PASSBY": hands.PassBy(a, b); break;
                 case "WHEEL":
                     if (Math.Abs(a) > 50) throw new Fail("BAD_VALUE");
                     if (hands is MuMuHands) { new Thread(() => Swipe((MuMuHands)hands, a, number)) { IsBackground = true }.Start(); return; }

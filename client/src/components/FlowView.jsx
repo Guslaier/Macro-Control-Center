@@ -1,14 +1,14 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { AlertTriangle, Copy, Download, Plus, Redo2, Trash2, Undo2, Upload } from 'lucide-react';
+import { AlertTriangle, Copy, Download, Eye, Lock, Plus, Redo2, Trash2, Undo2, Upload } from 'lucide-react';
 import { MAX_LOOPS } from '../services/macroModel.js';
 import { resolveKey } from '../services/keyCatalog.js';
 import {
   MAX_BLOCKS, MAX_CONDITIONS, MAX_MINUTES, anchorOf, conditionsFromPictures, countBlocks, createBlock, duplicateBlock, findBlock,
   insertBlocks, moveBlock, normalizeCondition, removeBlock, updateBlock
 } from '../services/flowModel.js';
-import { flowControl } from '../services/flowControl.js';
 import { askConfirm, toast } from '../services/uiBus.js';
 import { FlowList } from './FlowBlock';
+import { FlowLog } from './FlowLog';
 import { KeyPicker } from './KeyPicker';
 import { NumberField } from './NumberField';
 import { Menu, Segmented } from './ui';
@@ -19,26 +19,8 @@ const LOOP_OPTIONS = [['once', 'Once'], ['count', 'Number of times'], ['infinite
 const DEFAULT_WAIT_MS = 10000;
 const api = typeof window !== 'undefined' ? window.electronAPI?.flow : undefined;
 
-function FlowLog({ lines, isActive }) {
-  const boxRef = useRef(null);
-  useEffect(() => {
-    if (boxRef.current) boxRef.current.scrollTop = boxRef.current.scrollHeight;
-  }, [lines]);
-  if (lines.length === 0) return null;
-  return (
-    <section className="panel flow-log">
-      <div className="panel-head">
-        <h2>{t('What it did')}</h2>
-        {!isActive && <button type="button" className="btn quiet" onClick={() => flowControl.clearLog()}>{t('Clear')}</button>}
-      </div>
-      <div ref={boxRef} id="flow-log" className="log-lines">
-        {lines.map((l) => <div key={l.id} className={`flow-line ${l.type}`}><span className="time">{l.time}</span><span>{l.text}</span></div>)}
-      </div>
-    </section>
-  );
-}
-
-export function FlowView({ store, profiles, connection, state, lines, problems, onExport, onImport }) {
+/** Builds flows and tries them out. Which one Start runs is chosen here or on the Run page. */
+export function FlowView({ store, profiles, connection, state, lines, problems, isChosen, runFlowId, onUse, onTry, onDelete, onExport, onImport }) {
   const { flow, flows, edit } = store;
   const [openPalette, setOpenPalette] = useState(null);
   const [dragId, setDragId] = useState(null);
@@ -48,6 +30,7 @@ export function FlowView({ store, profiles, connection, state, lines, problems, 
   const [windowError, setWindowError] = useState('');
   const importRef = useRef(null);
   const isLocked = state.isActive;
+  const isOwnRun = state.flowId === flow.id; // running now, or the last one that ran
   const isMuMu = connection.mode === 'mumu';
 
   // Says right away when flows are not possible in this program
@@ -108,7 +91,7 @@ export function FlowView({ store, profiles, connection, state, lines, problems, 
     problems,
     openPalette,
     setOpenPalette,
-    currentId: state.isActive && state.flowId === flow.id ? state.blockId : null,
+    currentId: isLocked && isOwnRun ? state.blockId : null,
     dragId,
     add,
     edit: (id, fields, group) => edit((f) => updateBlock(f, id, fields), group),
@@ -204,7 +187,7 @@ export function FlowView({ store, profiles, connection, state, lines, problems, 
   }, []);
 
   const remove = async () => {
-    if (await askConfirm({ title: t('Delete flow'), message: t('Delete "{0}"? This cannot be undone.', flow.name), confirmLabel: t('Delete'), danger: true })) store.remove(flow.id);
+    if (await askConfirm({ title: t('Delete flow'), message: t('Delete "{0}"? This cannot be undone.', flow.name), confirmLabel: t('Delete'), danger: true })) onDelete(flow);
   };
   const importFile = async () => {
     const input = importRef.current;
@@ -222,12 +205,13 @@ export function FlowView({ store, profiles, connection, state, lines, problems, 
   return (
     <div className="page flow-page">
       <div className="editor-head">
-        <select id="select-flow" value={flow.id} onChange={(e) => store.select(e.target.value)} disabled={isLocked} aria-label={t('Flow')} title={t('Flow')}>
-          {flows.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}
+        <select id="select-flow" value={flow.id} onChange={(e) => store.select(e.target.value)} aria-label={t('Flow to edit')} title={t('Flow to edit')}>
+          {flows.map((f) => <option key={f.id} value={f.id}>{f.name}{f.id === runFlowId ? ` ${t('(selected to run)')}` : ''}</option>)}
         </select>
-        <span className="badge">{isLocked ? t('Running') : t('Saves by itself')}</span>
+        <span className="badge">{isLocked && isOwnRun ? t('Running') : t('Saves by itself')}</span>
         <button id="btn-flow-undo" type="button" className="btn quiet icon" onClick={store.undo} disabled={isLocked || !store.canUndo} title={t('Undo (Ctrl+Z)')} aria-label={t('Undo')}><Undo2 size={15} /></button>
         <button id="btn-flow-redo" type="button" className="btn quiet icon" onClick={store.redo} disabled={isLocked || !store.canRedo} title={t('Redo (Ctrl+Y)')} aria-label={t('Redo')}><Redo2 size={15} /></button>
+        {!isChosen && <button id="btn-flow-use" type="button" className="btn primary" onClick={() => onUse(flow)} title={t('Make this flow the one that Start and the hotkey run')}>{t('Use this flow')}</button>}
         <button id="btn-flow-new" type="button" className="btn icon" onClick={store.create} disabled={isLocked} aria-label={t('New flow')} title={t('New flow')}><Plus size={15} /></button>
         <Menu id="btn-flow-menu" label={t('More actions')}>
           <button type="button" onClick={store.duplicate} disabled={isLocked}><Copy size={14} /> {t('Duplicate')}</button>
@@ -238,6 +222,8 @@ export function FlowView({ store, profiles, connection, state, lines, problems, 
         </Menu>
         <input ref={importRef} type="file" accept=".json,application/json" hidden onChange={importFile} />
       </div>
+
+      {isLocked && !isOwnRun && <div className="notice"><Lock size={14} /> <span>{t('"{0}" is running. Stop it to make changes.', state.name)}</span></div>}
 
       {needsFirmware && (
         <div id="flow-firmware" className="notice"><AlertTriangle size={14} /> <span>{t('This board has firmware')} {connection.limits.fw || '2.0'}{t('. It needs 2.2.0 to move the mouse. Until then you can build flows and try them without clicking.')}</span></div>
@@ -274,6 +260,10 @@ export function FlowView({ store, profiles, connection, state, lines, problems, 
       )}
 
       <section className="panel flow-list" inert={isLocked || isPicking}>
+        <div className="flow-tools">
+          <h2>{t('Blocks')}</h2>
+          <button id="btn-flow-try" type="button" className="btn" onClick={() => onTry(flow)} disabled={isLocked} title={t('Looks for the pictures and writes down what it would do, but presses and clicks nothing')}><Eye size={14} /> {t('Try without clicking')}</button>
+        </div>
         {flow.blocks.length === 0 && (
           <div className="step-list-empty">
             <strong>{t('No blocks yet')}</strong>
@@ -283,7 +273,7 @@ export function FlowView({ store, profiles, connection, state, lines, problems, 
         <FlowList blocks={flow.blocks} parentId={null} branch="blocks" ctx={ctx} />
       </section>
 
-      <FlowLog lines={lines} isActive={state.isActive} />
+      <FlowLog lines={isOwnRun ? lines : []} isActive={isLocked} />
 
       <KeyPicker
         isOpen={keyBlock !== null}

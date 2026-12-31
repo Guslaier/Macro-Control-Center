@@ -2,6 +2,8 @@ import React, { useState, useEffect } from 'react';
 import { Pause, Play, RotateCcw, Square, X } from 'lucide-react';
 import { serialManager } from '../services/serialManager.js';
 import { profileStorage } from '../services/profileStorage.js';
+import { flowStorage } from '../services/flowStorage.js';
+import { runTarget } from '../services/runTarget.js';
 import { focusGuardService } from '../services/focusGuardService.js';
 import { isHiddenMode, modeInfo } from '../services/inputMode.js';
 import { Switch } from './ui';
@@ -13,6 +15,13 @@ const getTargetProfile = () => {
   return profileStorage.getProfiles().find((p) => p.id === id);
 };
 
+/** The chosen flow while nothing runs, or null when a macro is chosen */
+const getIdleFlow = () => {
+  const id = runTarget.getFlowId();
+  const flow = id && flowStorage.load().flows.find((f) => f.id === id);
+  return flow ? { name: flow.name, mode: 'idle', round: 0, text: '' } : null;
+};
+
 // The main window owns the macro. The HUD only shows its state and passes on button presses.
 const sendToMainWindow = (cmd) => window.electronAPI?.sendOverlayCommand(cmd);
 
@@ -21,7 +30,8 @@ export function OverlayHUD() {
   const [guard, setGuard] = useState(() => focusGuardService.getState());
   const [profile, setProfile] = useState(getTargetProfile);
   const [focusWindow, setFocusWindow] = useState({ process: '', title: '', isSelf: false });
-  const [flow, setFlow] = useState(null); // the running flow, as told by the main window
+  const [runningFlow, setRunningFlow] = useState(null); // as told by the main window
+  const [idleFlow, setIdleFlow] = useState(getIdleFlow);
   const [mode, setMode] = useState(serialManager.mode);
   useLanguage();
 
@@ -34,9 +44,11 @@ export function OverlayHUD() {
       serialManager.onConnectionChange((connection) => setMode(connection.mode)),
       focusGuardService.subscribe(setGuard),
       profileStorage.onChange(() => setProfile(getTargetProfile())),
+      runTarget.onChange(() => setIdleFlow(getIdleFlow())),
+      flowStorage.onChange(() => setIdleFlow(getIdleFlow())),
       api?.onMessage((message) => {
         if (message?.type === 'guard') focusGuardService.setMirroredAutoPause(message.isAutoPaused);
-        else if (message?.type === 'flow') setFlow(message.flow);
+        else if (message?.type === 'flow') setRunningFlow(message.flow);
       }),
       api?.onFocusChanged(showFocus)
     ];
@@ -56,24 +68,30 @@ export function OverlayHUD() {
     window.electronAPI?.hideOverlay();
   };
 
+  const modeText = <span id="hud-mode" className="ellipsis small muted">{t(modeInfo(mode).name)}{t(', your own mouse stays free')}</span>;
+  const flow = runningFlow || (isActive ? null : idleFlow);
   if (flow) {
+    const isFlowIdle = flow.mode === 'idle';
     const isFlowPaused = flow.mode === 'pause';
     return (
-      <div className={`hud ${flow.mode === 'run' ? 'running' : 'paused'}`}>
+      <div className={`hud ${isFlowIdle ? 'ready' : flow.mode === 'run' ? 'running' : 'paused'}`}>
         <div className="hud-top">
           <i className="state-dot" />
-          <span id="hud-state" className="hud-state">{isFlowPaused ? t('Paused') : flow.mode === 'away' ? t('Waiting') : flow.isDry ? t('Trying') : t('Running')}</span>
+          <span id="hud-state" className="hud-state">{isFlowIdle ? t('Stopped') : isFlowPaused ? t('Paused') : flow.mode === 'away' ? t('Waiting') : flow.isDry ? t('Trying') : t('Running')}</span>
           <span className="hud-name ellipsis">{flow.name}</span>
+          {isFlowIdle && <button type="button" className="btn quiet icon" onClick={() => sendToMainWindow('UNSTICK')} aria-label={t('Release all keys')} title={t('Release all keys')}><RotateCcw size={13} /></button>}
           <button type="button" className="btn quiet icon" onClick={() => window.electronAPI?.hideOverlay()} aria-label={t('Hide this panel')} title={t('Hide this panel')}><X size={14} /></button>
         </div>
         <div className="hud-mid">
           <span className="hud-count">{t('Round')} <b>{flow.round}</b></span>
-          <button id="hud-pause" type="button" className={`btn ${isFlowPaused ? 'run' : 'pause'}`} onClick={() => sendToMainWindow(isFlowPaused ? 'RESUME' : 'PAUSE')}>
+          <button id="hud-pause" type="button" className={`btn ${isFlowPaused ? 'run' : 'pause'}`} onClick={() => sendToMainWindow(isFlowPaused ? 'RESUME' : 'PAUSE')} disabled={isFlowIdle}>
             {isFlowPaused ? <Play size={12} fill="currentColor" /> : <Pause size={12} fill="currentColor" />} {isFlowPaused ? t('Resume') : t('Pause')}
           </button>
           <button id="hud-stop" type="button" className="btn stop" onClick={stop} title={t('Stop the flow and hide this panel')}><Square size={11} fill="currentColor" /> {t('Stop')}</button>
         </div>
-        <div className="hud-guard"><span id="hud-flow-text" className="ellipsis small muted">{flow.mode === 'away' ? t('Open {0} to go on', mode === 'mumu' ? 'MuMu' : flow.process) : flow.text}</span></div>
+        <div className="hud-guard">
+          {isFlowIdle && isHiddenMode(mode) ? modeText : <span id="hud-flow-text" className="ellipsis small muted">{flow.mode === 'away' ? t('Open {0} to go on', mode === 'mumu' ? 'MuMu' : flow.process) : flow.text}</span>}
+        </div>
       </div>
     );
   }
@@ -96,7 +114,7 @@ export function OverlayHUD() {
         <button id="hud-stop" type="button" className="btn stop" onClick={stop} title={t('Stop the macro and hide this panel')}><Square size={11} fill="currentColor" /> {t('Stop')}</button>
       </div>
       <div className="hud-guard">
-        {isHiddenMode(mode) ? <span id="hud-mode" className="ellipsis small muted">{t(modeInfo(mode).name)}{t(', your own mouse stays free')}</span> : (
+        {isHiddenMode(mode) ? modeText : (
           <>
             <Switch id="hud-guard" checked={guard.enabled} onChange={(on) => focusGuardService.setEnabled(on)} label={t('Pause when I leave the window')} />
             {guard.enabled

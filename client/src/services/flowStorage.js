@@ -37,6 +37,7 @@ export const flowStorage = {
 
   getActiveId: () => storage.getItem(ACTIVE_KEY),
   setActiveId: (id) => storage.setItem(ACTIVE_KEY, id),
+  onChange: (callback) => storage.onChange(STORAGE_KEY, callback),
 
   create: (flows, fields = {}) => normalizeFlow({ ...fields, id: newId('flow'), name: uniqueName(fields.name || t('New flow'), flows) }),
 
