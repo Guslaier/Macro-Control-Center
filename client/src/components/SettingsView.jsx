@@ -4,7 +4,7 @@ import {
   shortcutSettings, shortcutFromEvent, shortcutProblem, suspendGlobalShortcuts, DEFAULT_SHORTCUTS, SHORTCUT_LABELS
 } from '../services/shortcutSettings.js';
 import { serialManager } from '../services/serialManager.js';
-import { INPUT_MODES, MUMU_PLAYER_KEY, isHiddenMode } from '../services/inputMode.js';
+import { INPUT_MODES, MUMU_PLAYER_KEY, isHiddenMode, modeInfo } from '../services/inputMode.js';
 import { focusGuardService } from '../services/focusGuardService.js';
 import { storage } from '../services/storage.js';
 import { tryWindow } from '../services/windowTest.js';
@@ -13,6 +13,7 @@ import { UI_SCALES, setUiScale, useUiScale } from '../services/uiScale.js';
 import { NumberField } from './NumberField';
 import { FileButton, Segmented, Switch } from './ui';
 import { WindowPicker } from './WindowPicker';
+import { AiSettings } from './AiSettings';
 import { LANGUAGES, setLanguage, t, useLanguage } from '../services/language.js';
 
 const CUSTOM_PORT = '__custom__';
@@ -292,12 +293,13 @@ function GuardSettings() {
   );
 }
 
-export function SettingsView({ connection, telemetry, autoStopMinutes, onAutoStopChange, onConnectHardware, onDisconnect, onModeChange, onExportAll, onImport }) {
+export function SettingsView({ connection, telemetry, autoStopMinutes, onAutoStopChange, onConnectHardware, onDisconnect, onModeChange, runFlow, onExportAll, onImport }) {
   const [version, setVersion] = useState('');
   const scale = useUiScale();
   const language = useLanguage();
   const isRunning = ['run', 'pause', 'live'].includes(telemetry.state);
-  const { mode } = connection;
+  const mode = connection.settingsMode;
+  const isInUse = connection.mode === mode; // the chosen flow can have a mode of its own
 
   useEffect(() => { window.electronAPI?.getVersion?.().then(setVersion).catch(() => {}); }, []);
 
@@ -307,23 +309,24 @@ export function SettingsView({ connection, telemetry, autoStopMinutes, onAutoSto
         <>
           <h2 className="group-title">{t('What presses the keys')}</h2>
           <ModeSettings mode={mode} isRunning={isRunning} onChange={onModeChange} />
+          {!isInUse && <div id="other-mode" className="notice"><AlertTriangle size={14} /> <span>{t('The flow "{0}" is chosen to run and has its own mode: {1}. This setting is for macros and for flows without their own.', runFlow?.name || '', t(modeInfo(connection.mode).name))}</span></div>}
         </>
       )}
 
-      {mode === 'board' && (
+      {isInUse && mode === 'board' && (
         <>
           <h2 className="group-title">{t('Board')}</h2>
           <BoardSettings connection={connection} telemetry={telemetry} onConnect={onConnectHardware} onDisconnect={onDisconnect} />
         </>
       )}
-      {mode === 'pc' && <section className="panel"><ReleaseRow connection={connection} /></section>}
-      {mode === 'window' && (
+      {isInUse && mode === 'pc' && <section className="panel"><ReleaseRow connection={connection} /></section>}
+      {isInUse && mode === 'window' && (
         <>
           <h2 className="group-title">{t('In the background')}</h2>
           <BackgroundSettings connection={connection} isRunning={isRunning} />
         </>
       )}
-      {mode === 'mumu' && (
+      {isInUse && mode === 'mumu' && (
         <>
           <h2 className="group-title">{t('MuMu player')}</h2>
           <MuMuSettings connection={connection} isRunning={isRunning} />
@@ -356,6 +359,13 @@ export function SettingsView({ connection, telemetry, autoStopMinutes, onAutoSto
               <Segmented id="select-language" label={t('Language')} value={language} options={LANGUAGES} onChange={setLanguage} />
             </Row>
           </section>
+        </>
+      )}
+
+      {window.electronAPI?.mcp && (
+        <>
+          <h2 className="group-title">{t('Help from an AI')}</h2>
+          <AiSettings Row={Row} />
         </>
       )}
 

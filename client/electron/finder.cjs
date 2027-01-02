@@ -7,6 +7,7 @@ const fs = require('fs');
 const path = require('path');
 const readline = require('readline');
 const { spawn } = require('child_process');
+const { createRecordings } = require('./recordings.cjs');
 const { getWords, t } = require('./language.cjs');
 
 const FINDER_EXE = path.join(__dirname, 'bin/ScreenFinder.exe');
@@ -36,11 +37,15 @@ const MESSAGES = {
 
 const failure = (code, detail) => Object.assign(new Error(t(MESSAGES[code] || detail || MESSAGES.FAILED)), { code });
 
-function createFinder({ imagesDir, isOwnProcess, hideOverlayFromCapture, returnToApp, getSource }) {
+/**
+ * `getSource(mode)` says where to look, `press(verb, code)` passes on the keys of live control.
+ */
+function createFinder({ imagesDir, recordingsDir, isOwnProcess, hideOverlayFromCapture, returnToApp, stepBack, getSource, press }) {
   let child = null;
   let nextId = 1;
   let isClosed = false;
   let isRunning = false; // a flow is running
+  let isLive = false;    // live control may press keys
   let picker = null;
   const waiting = new Map();
   const frozenFile = path.join(imagesDir, 'window.tmp');
@@ -55,6 +60,14 @@ function createFinder({ imagesDir, isOwnProcess, hideOverlayFromCapture, returnT
     readline.createInterface({ input: mine.stdout }).on('line', (line) => {
       let answer;
       try { answer = JSON.parse(line); } catch (e) { return; }
+      if (answer.ev === 'do') {
+        if (isLive && child === mine) press(answer.verb, answer.code);
+        return;
+      }
+      if (answer.ev) {
+        console.error('[Finder]', answer.detail);
+        return;
+      }
       const request = waiting.get(answer.id);
       if (!request) return;
       waiting.delete(answer.id);
@@ -65,6 +78,7 @@ function createFinder({ imagesDir, isOwnProcess, hideOverlayFromCapture, returnT
     });
     const gone = () => {
       if (child === mine) child = null; // the next request starts it again
+      isLive = false;
       for (const [id, request] of waiting) {
         if (request.child !== mine) continue;
         waiting.delete(id);
@@ -93,9 +107,11 @@ function createFinder({ imagesDir, isOwnProcess, hideOverlayFromCapture, returnT
     });
   }
 
-  // What every look at a window needs to know
-  const lookAt = async (process) => {
-    const source = await getSource();
+  const recordings = createRecordings({ dir: recordingsDir, ask });
+
+  // What every look at a window needs to know. Without a mode it is the one chosen in Settings.
+  const lookAt = async (process, mode) => {
+    const source = await getSource(mode);
     if (source.via === 'mumu') return { ...source, process: 'MuMu' };
     return { ...source, process: checkProcess(process) };
   };
@@ -124,22 +140,24 @@ function createFinder({ imagesDir, isOwnProcess, hideOverlayFromCapture, returnT
     if (!PICTURE_ID.test(id)) throw failure('BAD_PICTURE');
     return path.join(imagesDir, `${id}.png`);
   };
-  const toLooks = (looks) => (Array.isArray(looks) ? looks : []).map((look) => ({ file: pictureFile(look.id), dpi: look.dpi }));
+  const toLooks = (looks) => (Array.isArray(looks) ? looks : []).map(({ id, dpi, winW, winH }) => ({ file: pictureFile(id), dpi, winW, winH }));
   const toRules = (rules) => (Array.isArray(rules) ? rules : []).map((rule) => ({ ...rule, looks: toLooks(rule.looks) }));
+  const toArea = (area) => (area?.on ? { ...area, on: { ...area.on, file: pictureFile(area.on.id) } } : area || null);
+  const toSensors = (sensors) => (Array.isArray(sensors) ? sensors : []).map((s) => ({ ...s, looks: toLooks(s.looks), area: toArea(s.area), from: toArea(s.from) }));
 
   async function cropPicture(rect) {
     const id = crypto.randomBytes(8).toString('hex');
-    const { x, y, w, h, dpi } = await ask('crop', { ...rect, file: pictureFile(id) });
-    return { id, dpi, x, y, w, h };
+    const { x, y, w, h, dpi, winW, winH } = await ask('crop', { ...rect, file: pictureFile(id) });
+    return { id, dpi, x, y, w, h, winW, winH };
   }
   const deletePicture = (id) => fs.rmSync(pictureFile(id), { force: true });
 
   // --- The picker: a window exactly on top of the chosen one, showing a still image of it ---
-  async function openPicker(process, view, handle) {
+  async function openPicker({ process, mode }, view, handle) {
     if (picker) throw failure('BUSY');
     picker = { win: null };
     try {
-      const target = await lookAt(process);
+      const target = await lookAt(process, mode);
       hideOverlayFromCapture(true);
       const at = await ask('freeze', { ...target, file: frozenFile });
       const bounds = boundsFor(at, target.via);
@@ -207,9 +225,9 @@ function createFinder({ imagesDir, isOwnProcess, hideOverlayFromCapture, returnT
      * Up to `max` pictures in one go, none when cancelled. With `anchor` (a picture the check already
      * has) it also answers where that one is right now, so the new one can be tied to it.
      */
-    async capture({ process, max = 1, anchor }) {
+    async capture({ process, mode, max = 1, anchor }) {
       const made = [];
-      const kept = await openPicker(process, () => ({ mode: 'capture', max, image: image() }), async (type, data) => {
+      const kept = await openPicker({ process, mode }, () => ({ mode: 'capture', max, image: image() }), async (type, data) => {
         if (type !== 'crop') return null;
         const picture = await cropPicture(data);
         made.push(picture.id);
@@ -227,16 +245,49 @@ function createFinder({ imagesDir, isOwnProcess, hideOverlayFromCapture, returnT
     },
 
     /** Part of the window to search in, as fractions of its size */
-    pickArea: ({ process }) => openPicker(process, () => ({ mode: 'area', image: image() })),
-    pickPoint: ({ process }) => openPicker(process, () => ({ mode: 'point', image: image() })),
+    async pickArea(q) {
+      const made = [];
+      const area = await openPicker(q, () => ({ mode: 'area', image: image() }), async (type, data) => {
+        if (type !== 'crop') return null;
+        const picture = await cropPicture(data);
+        made.push(picture.id);
+        return picture;
+      });
+      made.filter((id) => id !== area?.on?.id).forEach(deletePicture);
+      return area;
+    },
+    pickPoint: (q) => openPicker(q, () => ({ mode: 'point', image: image() })),
+
+    /**
+     * Sets up something to read from the screen: where, which colors, and a picture it is next to.
+     * Shows the value while choosing. Answers the changed fields, or null.
+     */
+    async pickSensor({ process, mode, sensor }) {
+      const made = [];
+      const done = await openPicker({ process, mode }, () => ({ mode: 'sensor', sensor, image: image() }), async (type, data) => {
+        if (type === 'crop') {
+          const picture = await cropPicture(data);
+          made.push(picture.id);
+          return picture;
+        }
+        if (type !== 'read') return null;
+        const query = { frozen: true, sensors: toSensors([{ ...data, name: 'value' }]) };
+        // A live picture finds out its size during the first looks
+        for (let i = 0; i < 10 && data.kind === 'copy' && !data.size; i++) await ask('read', query);
+        return (await ask('read', query)).value;
+      });
+      const used = new Set([done?.area?.on?.id, done?.from?.on?.id, ...(done?.looks || []).map((l) => l.id)]);
+      made.filter((id) => !used.has(id)).forEach(deletePicture);
+      return done;
+    },
 
     /**
      * Shows what the conditions of one IF find right now. Where a picture is not found, the user can
      * click the right place, which is kept as one more look of that picture.
      */
-    async test({ process, rules, match, area }) {
+    async test({ process, mode, rules, match, area }) {
       let met = false;
-      const chosen = await openPicker(process, () => ({ mode: 'test', image: image() }), async (type, data) => {
+      const chosen = await openPicker({ process, mode }, () => ({ mode: 'test', image: image() }), async (type, data) => {
         if (type === 'crop') return cropPicture(data);
         if (type !== 'search') return null;
         const items = [];
@@ -244,7 +295,7 @@ function createFinder({ imagesDir, isOwnProcess, hideOverlayFromCapture, returnT
           const { isKnownSize, matches } = await ask('locate', { looks: rule.looks, min: rule.min, color: rule.color });
           items.push({ not: !!rule.not, min: rule.min, isKnownSize, matches });
         }
-        const verdict = await ask('find', { frozen: true, rules: toRules(rules), match, area }).catch((err) => {
+        const verdict = await ask('find', { frozen: true, rules: toRules(rules), match, area: toArea(area) }).catch((err) => {
           if (err.code === 'OTHER_SIZE') return { met: false };
           throw err;
         });
@@ -254,10 +305,86 @@ function createFinder({ imagesDir, isOwnProcess, hideOverlayFromCapture, returnT
       return { met, chosen: Array.isArray(chosen) ? chosen : [] };
     },
 
-    find: async ({ process, rules, match, area, at }) => ask('find', { ...(await lookAt(process)), rules: toRules(rules), match, area, at }),
-    front: async ({ process }) => ask('front', await lookAt(process)),
+    find: async ({ process, mode, rules, match, area, at }) => ask('find', { ...(await lookAt(process, mode)), rules: toRules(rules), match, area: toArea(area), at }),
+    front: async ({ process, mode }) => ask('front', await lookAt(process, mode)),
+    /** Right after the user has pressed a button here. When Windows refuses, this app steps back first. */
+    async toFront({ process }) {
+      const target = { process: checkProcess(process) };
+      const first = await ask('to-front', target);
+      if (first.isFront) return { isFront: true, steppedBack: false };
+      stepBack();
+      await new Promise((resolve) => setTimeout(resolve, 250));
+      return { ...(await ask('to-front', target)), steppedBack: true };
+    },
     /** How many pixels of the window changed since the last call with `remember` */
-    compare: async ({ process, remember }) => ask('compare', { ...(await lookAt(process)), remember: !!remember }),
+    compare: async ({ process, mode, remember }) => ask('compare', { ...(await lookAt(process, mode)), remember: !!remember }),
+
+    // --- Values ---
+    read: async ({ process, mode, sensors, isHurried = false }) => ask('read', { ...(await lookAt(process, mode)), sensors: toSensors(sensors), isHurried }),
+    /** A small picture of the window and what is read from it */
+    watch: async ({ process, mode, sensors, width, region, isHurried = false }) => ask('watch', { ...(await lookAt(process, mode)), sensors: toSensors(sensors), width, region, isHurried }),
+    health: async ({ process, mode, ms }) => ask('health', { ...(await lookAt(process, mode)), ms }),
+
+    // --- Live control ---
+    async live({ process, mode, plan, isDry }) {
+      const target = await lookAt(process, mode);
+      isLive = true;
+      return ask('live', { ...target, plan: { ...plan, sensors: toSensors(plan.sensors) }, isDry: !!isDry });
+    },
+    async liveState({ isPaused }) {
+      const state = await ask('live-state', { isPaused: !!isPaused });
+      return { ...state, error: state.error ? t(MESSAGES[state.error] || MESSAGES.FAILED) : null };
+    },
+    async liveStop() {
+      await ask('live-stop');
+      isLive = false;
+      return true;
+    },
+
+    // --- Recordings ---
+    recStart: async ({ process, mode, flow, by }) => recordings.start(await lookAt(process, mode), { flow, mode, by }),
+    recEvent: (entry) => recordings.event(entry),
+    recStop: (q) => recordings.stop(q),
+    recList: () => recordings.list(),
+    recGet: (id) => recordings.get(id),
+    recPicture: ({ id, ms }) => `data:image/jpeg;base64,${fs.readFileSync(recordings.pictureFile(id, ms)).toString('base64')}`,
+    recKeep: ({ id, isKept }) => recordings.keep(id, isKept),
+    recRemove: (id) => recordings.remove(id),
+    /** Reads values from pictures that were recorded. Long recordings are asked for in parts. */
+    async recMeasure({ id, pictures, sensors, checks = [] }) {
+      const files = pictures.slice(0, 60).map((ms) => recordings.pictureFile(id, ms));
+      const { rows } = await ask('measure', {
+        files,
+        dpi: recordings.get(id).meta.dpi || 96,
+        sensors: toSensors(sensors),
+        checks: checks.map(({ rules, match, area }) => ({ rules: toRules(rules), match, area: toArea(area) }))
+      });
+      return rows;
+    },
+    /** Several recorded pictures, or the same part of them, next to each other */
+    recSheet: async ({ id, pictures, columns, region, width }) => ask('sheet', {
+      files: pictures.slice(0, 24).map((ms) => recordings.pictureFile(id, ms)),
+      labels: pictures.slice(0, 24).map((ms) => `${(ms / 1000).toFixed(2)} s`),
+      columns, region, width
+    }),
+
+    // --- For the AI, which has no mouse to draw a frame with ---
+    /** Keeps a part of the window, or of a recorded picture, for finding it again */
+    async makePicture({ process, mode, region, recording, ms }) {
+      if (picker) throw failure('BUSY');
+      const id = crypto.randomBytes(8).toString('hex');
+      const from = recording ? { from: recordings.pictureFile(recording, ms), dpi: recordings.get(recording).meta.dpi || 96 } : {};
+      if (!recording) await ask('freeze', { ...(await lookAt(process, mode)), file: frozenFile });
+      try {
+        const { w, h, dpi, winW, winH } = await ask('crop', { ...from, region, file: pictureFile(id) });
+        return { id, dpi, w, h, winW, winH };
+      } finally {
+        fs.rmSync(frozenFile, { force: true });
+      }
+    },
+    colors: async ({ process, mode, points, region, recording, ms }) => ask('colors', {
+      ...(recording ? { file: recordings.pictureFile(recording, ms) } : await lookAt(process, mode)), points, region
+    }),
     cursor: () => ask('cursor'),
     at: ({ x, y }) => ask('at', { x, y }),
     /** For macros with mouse steps, which have no window of their own: may they click here? */
@@ -318,6 +445,15 @@ function createFinder({ imagesDir, isOwnProcess, hideOverlayFromCapture, returnT
   }
 
   return {
+    commands,
+    recordings,
+    pictureFile,
+    /** Right away, without waiting for the flow */
+    stopLive() {
+      if (!isLive) return;
+      isLive = false;
+      ask('live-stop').catch(() => {});
+    },
     /** Releases every key and mouse button that Windows thinks is down */
     async letGo() {
       try { await ask('let-go'); } catch (err) { console.error('[Finder] let-go:', err.message); }

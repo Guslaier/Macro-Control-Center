@@ -401,3 +401,80 @@ test('live commands: started, answered, refused, and lost with the connection', 
   m.handleStatus({ connected: false, manual: true });
   assert.equal((await lost).ok, false);
 });
+
+// --- Loops ---
+const loop = (fields, body) => ({ ...createBlock('REPEAT', fields), body });
+const leave = (levels = 1) => createBlock('BREAK', { levels });
+const presses = (w) => w.did.filter((d) => /^key \d+ down$/.test(d)).map((d) => String.fromCharCode(d.split(' ')[1])).join('');
+
+test('"Leave loop" leaves the loop it is in, also from inside a check, and goes on after it', async () => {
+  const w = world({ seen: { 1: { x: 0, y: 0 } } });
+  const result = await w.run(flowOf([loop({ forever: true }, [key('A'), IF(1, [key('B'), leave(), key('X')]), key('X')]), key('C')]));
+  assert.deepEqual(result, { ok: true, text: 'Finished.' });
+  assert.equal(presses(w), 'abc');
+  assert.ok(w.log.some((l) => l.text === 'Left loop 1 in round 1'));
+});
+
+test('it waits for its check: the loop runs until the picture is there', async () => {
+  const w = world();
+  w.onSleep = () => { if (w.t > 900) w.seen[1] = { x: 0, y: 0 }; };
+  await w.run(flowOf([loop({ forever: true }, [IF(1, [leave()]), key('A')]), key('C')]));
+  assert.match(presses(w), /^a{2,}c$/);
+});
+
+test('in loops inside each other it leaves the inner one, or the outer one when that is chosen', async () => {
+  const nested = (levels) => flowOf([loop({ count: 2 }, [key('A'), loop({ count: 3 }, [key('B'), leave(levels)]), key('C')]), key('D')]);
+  const inner = world();
+  await inner.run(nested(1));
+  assert.equal(presses(inner), 'abcabcd');
+  const outer = world();
+  await outer.run(nested(2));
+  assert.equal(presses(outer), 'abd');
+  assert.ok(outer.log.some((l) => l.text === 'Left loop 1 in round 1'));
+});
+
+test('it never leaves the rounds of the flow itself, and a loop that is left at once does not run hot', async () => {
+  const w = world();
+  await w.run(flowOf([loop({ forever: true }, [leave()]), key('A')], { loopMode: 'count', targetLoops: 3 }));
+  assert.equal(presses(w), 'aaa');
+  const hot = world();
+  hot.onSleep = () => { if (hot.t > 5000) hot.runner.stop(); };
+  await hot.run(flowOf([loop({ forever: true }, [loop({ forever: true }, [leave()])])]));
+  assert.ok(hot.log.length <= 105, `${hot.log.length} rounds in 5 s`);
+});
+
+test('which loop is left stays right when blocks are moved, copied and loaded', () => {
+  const { loopLeftBy, loopNumbers, loopsAround } = model;
+  let flow = flowOf([loop({ forever: true }, [loop({}, [leave(2)])]), loop({}, [])]);
+  const [outer, last] = flow.blocks;
+  const [inner] = outer.body;
+  const [out] = inner.body;
+  assert.deepEqual([...loopNumbers(flow).values()], [1, 2, 3]);
+  assert.deepEqual(loopsAround(flow, out.id).map((b) => b.id), [inner.id, outer.id]);
+  assert.equal(loopLeftBy(flow, out).id, outer.id);
+  const twice = duplicateBlock(flow, outer.id);
+  const copy = twice.blocks[1];
+  assert.equal(loopLeftBy(twice, copy.body[0].body[0]).id, copy.id); // the copy leaves its own loop
+  flow = moveBlock(flow, out.id, { parentId: last.id, branch: 'body' });
+  assert.equal(loopLeftBy(flow, findBlock(flow, out.id).block).id, last.id); // only one loop is left around it
+  assert.deepEqual(analyzeFlow(flow), []);
+  flow = moveBlock(flow, out.id, {});
+  assert.match(analyzeFlow(flow)[0].text, /no loop to leave/);
+  assert.equal(analyzeFlow(flow)[0].blockId, out.id);
+  assert.deepEqual(normalizeFlow(JSON.parse(JSON.stringify(flow))), flow);
+  assert.equal(normalizeFlow({ blocks: [{ type: 'BREAK', levels: 'x' }] }).blocks[0].levels, 1);
+});
+
+test('says when blocks can never be reached, without keeping the flow from running', () => {
+  const { notesOf } = model;
+  const notes = (blocks) => { const flow = flowOf(blocks); return [notesOf(flow).size, analyzeFlow(flow).length]; };
+  assert.deepEqual(notes([loop({ forever: true }, [key('A')]), key('B')]), [1, 0]);
+  assert.deepEqual(notes([loop({ forever: true }, [key('A')])]), [0, 0]); // nothing after it
+  assert.deepEqual(notes([loop({ count: 3 }, [key('A')]), key('B')]), [0, 0]);
+  assert.deepEqual(notes([loop({ forever: true }, [IF(1, [leave()])]), key('B')]), [0, 0]);
+  assert.deepEqual(notes([loop({ count: 2 }, [loop({ forever: true }, [key('A')])])]), [1, 0]); // round 2 never comes
+  assert.deepEqual(notes([IF(1, [loop({ forever: true }, [key('A')])]), key('B')]), [1, 0]);
+  assert.deepEqual(notes([loop({ forever: true }, [loop({ forever: true }, [leave(2)]), key('A')]), key('B')]), [1, 0]); // the inner loop is only left together with the outer one
+  assert.deepEqual(notes([loop({}, [leave(), key('A')])]), [1, 0]);
+  assert.deepEqual(notes([createBlock('STOP'), key('A')]), [1, 0]);
+});

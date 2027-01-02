@@ -10,3 +10,6 @@ _backup_*/
 # Local settings and logs
 .env*
 *.log
+
+# Recordings of games for tests. They stay on this PC.
+_testdata_*/

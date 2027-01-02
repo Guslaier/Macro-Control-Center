@@ -1,16 +1,16 @@
-# Macro Control Center 2.5
+# Macro Control Center 2.13
 > **Keyboard and mouse automation, through an ESP32 over Bluetooth or without any board**
 
 ---
 
 ## ⚡ Overview
 
-**Macro Control Center** records, edits and runs keyboard and mouse macros. They run on a separate ESP32 board, or without one in three other [modes](#-four-modes). **Flows** go one step further: they look for a picture on the screen and then click, type or run a macro.
+**Macro Control Center** records, edits and runs keyboard and mouse macros. They run on a separate ESP32 board, or without one in three other [modes](#-four-modes). **Flows** go one step further: they look for pictures, bars and positions on the screen and then click, type, run a macro, or control something live. An AI on the same PC can help to build them.
 
 > **Online games:** many of them ban accounts that use macros, and running the macro on separate hardware does not prevent that. Anti-cheat software can also judge how the input behaves, not only which programs are running. Do not use this in games that forbid macros.
 
 ### 🎛️ Four Modes
-Choose one in *Settings*. The same macros and flows work in all of them. The app never switches by itself.
+Choose one in *Settings*. The same macros and flows work in all of them. A flow can also have a mode of its own, which counts while that flow is the chosen one. The mode in use is shown next to *Start*.
 
 | Mode | For | Board | Your own mouse |
 | :--- | :--- | :--- | :--- |
@@ -101,12 +101,18 @@ A flow is a list of blocks for one chosen window, or for the MuMu player. With t
 
 1. Choose the window, press *Add* and then *If a picture is there* or *Wait for a picture*.
 2. Drag a frame around the button on the frozen screen. Drag a second one near it to be safer: the flow then only acts when both are there, in the same place next to each other.
-3. Fill *Then* and *Otherwise* with blocks: click, move, drag, scroll, key, wait, run a macro, repeat, another picture, or stop.
+3. Fill *Then* and *Otherwise* with blocks: click, hold or release a mouse button, move, drag, scroll, key, wait, run a macro, calculate, live control, loop, leave a loop, another check, or stop.
 4. Press *Test* to see what is found and how well it fits, and *Try without clicking* to go through the flow without pressing anything. Then press *Use this flow* and *Start*.
 
 - **How it finds things**: Template matching on outlines, on this PC. There is no text recognition (OCR) and nothing is uploaded. A word works when you capture it as a picture, in any language.
 - **Conditions**: Several pictures with *and* / *or*, *is there* / *is not there*, a minimum score, a search area, and an optional color check.
-- **When the screen changes**: One picture can have several looks. If the display scale changed, press *Test* and click the right place once. The new look is kept next to the old one.
+- **Loops**: Each loop has a number, a color and a marked end, also when loops are inside each other. *Leave loop* works like `break` in a program: it leaves the loop it is in, or an outer one that you choose, and goes on after it. *Run the whole flow* at the top is separate from these loops. The app says when blocks can never be reached.
+- **When the screen changes**: A picture that you capture from now on is also found larger or smaller when a game grows with its window. One picture can have several looks. If the display scale changed, press *Test* and click the right place once. The new look is kept next to the old one.
+- **Values from the screen**: *Add a value* reads a number from 0 to 100: how full a bar is, where a color or a picture is, how much of a color there is, or where a small copy of a changing picture is (*live picture*: cut out of one place, searched in another). *Tie to a panel* makes an area move and grow with a panel of the game, at any window size. *Watch* shows what the app sees.
+- **Formulas**: Checks can use values, such as `bar < 30`. *Calculate or count* keeps numbers of its own (`count + 1`). There are `+ - * / % ^`, comparisons, `and` / `or` / `not`, `min max abs round floor ceil random clamp if`, and `seen(x)`, `age(x)`, `time`, `rounds`.
+- **Wait for one of several**: The first choice that is there decides what happens. Loops can have a time limit.
+- **Live control**: Looks again and again and holds or lets go of keys and mouse buttons. It never moves the mouse. *Keep on target* holds a key so that one value follows another and brakes in time, *Hold while* follows a formula, and *Let go at the right moment* releases a key when a bar gets to a level. In the background it made 30 to 40 looks a second on the PC it was tested on.
+- **Recorded runs**: With *Record runs* on, the pictures, values and keys of each run are kept on this PC (`recordings` folder next to the macros). You can play them, and read the values again with other settings. The app keeps the last 20, at most 1 GB, and those you mark.
 - **Before each click** on a found picture it looks again, then moves the mouse and reads back where the pointer really is.
 - **Ways to stop**: `F8`, *Stop*, the `BOOT` button, and the board itself after 2 seconds without the app. Each flow also has a time limit. With the board and *This PC* it waits while another window is in front.
 - **If the board loses its power or Bluetooth** while it holds a key, it cannot release that key any more. The app then does it on this PC.
@@ -116,6 +122,26 @@ A flow is a list of blocks for one chosen window, or for the MuMu player. With t
 - Games in exclusive fullscreen can be captured as black. Use borderless window.
 - A picture has to look much the same each time. Moving backgrounds and large changes in brightness lower the score.
 - Flows refuse to run in well-known competitive online games such as Valorant. That list is not complete, so the warning at the top still applies.
+
+### 4. Help from an AI
+Off until you turn it on in *Settings*. Then an AI program on the same PC can connect to the app over the Model Context Protocol (MCP). It does not matter which company the AI is from: everything that knows MCP over HTTP and can send a header works.
+
+1. Turn on *Let an AI on this PC help* and choose the one window it may see.
+2. Press *Copy JSON* and paste it into the MCP settings of your AI program:
+   ```json
+   { "mcpServers": { "macro-control": { "type": "http", "url": "http://127.0.0.1:47800/mcp", "headers": { "Authorization": "Bearer <secret>" } } } }
+   ```
+   The address and the secret can also be copied one by one. There are shortcuts for programs that want it in another way: Claude Code (added with one press, or as a command), Antigravity (added with one press, for its app, its IDE and its command line) and Codex (lines for its `config.toml`).
+3. Press *Add the skill*. It puts a short guide on how to play with this app into `.agents/skills` of your user folder, and into `.claude/skills` if you have Claude Code. Programs that know [Agent Skills](https://agentskills.io) find it there. For any other one, *Save as a file*. Programs without skills get the same text from the tool `how_to`. Press it again after an update of the app.
+4. Start a new chat and tell the AI what you want. It can look at the window, build flows and macros, view recorded runs, try settings on old pictures, and simulate live control to find better numbers.
+
+- **It can play live or build a flow.** With `act` it does a few steps right now and gets a picture of how it looks afterwards, so it can go on step by step. An AI needs some seconds to think between two steps. A flow reacts at once, but only to what it was built for. The best way is to find the way live, then make a flow from it. While a flow runs for it, the AI gets a picture every few seconds and can stop the run when it goes wrong.
+- **You allow every run that presses something**, choose its mode, and it lasts at most 60 seconds. *Allow for 1 hour* asks only once: it counts for that window and that mode, a bar shows how long it still lasts, and it ends with `F8`, with *Ask again*, or when the app closes. With the real mouse the game comes back to the front by itself after you allowed it. `F8` stops it. Every one is recorded.
+- **It can ask for the real mouse.** Many games, Roblox for example, ignore what is pressed in the background. Then the AI asks for *This PC*, and you see that in the question and can choose something else. With `focus` it brings the window to the front, which presses nothing.
+- It never deletes anything. A flow or macro of yours becomes a copy when the AI saves it, and nothing is loaded onto the board or flashed.
+- Only this PC can connect, only with the secret, and web pages are refused. *Make a new secret* locks out everything that was connected.
+- The pictures of the chosen window go to the company behind the AI. Do not choose a window with anything private.
+- Well-known competitive online games are refused here too.
 
 ---
 
@@ -211,14 +237,14 @@ pio run --target upload
 
 ### Part 3: Compiling the C# Helpers (`FocusMonitor.exe`, `ScreenFinder.exe`, `VirtualBoard.exe`)
 
-The programs in `client/electron/bin` are pre-compiled and ready for use. `FocusMonitor` watches which window is in front, `ScreenFinder` finds pictures for flows, and `VirtualBoard` presses keys and moves the mouse in the modes without a board. The last two share `Win.cs` (windows) and `MuMu.cs` (the MuMu player). If you modify them, recompile them using the built-in Windows .NET C# compiler:
+The programs in `client/electron/bin` are pre-compiled and ready for use. `FocusMonitor` watches which window is in front, `ScreenFinder` finds pictures for flows, and `VirtualBoard` presses keys and moves the mouse in the modes without a board. The last two share `Win.cs` (windows) and `MuMu.cs` (the MuMu player). `Eyes.cs` (values), `Live.cs` (live control) and `Recorder.cs` belong to `ScreenFinder`. If you modify them, recompile them using the built-in Windows .NET C# compiler:
 
 ```powershell
 cd client\electron\bin
 $csc = "C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
 $options = "-codepage:65001", "-unsafe", "-optimize+", "-platform:x64", "-target:winexe", "-r:System.Web.Extensions.dll"
 & $csc -target:winexe -out:FocusMonitor.exe FocusMonitor.cs
-& $csc $options -out:ScreenFinder.exe ScreenFinder.cs Win.cs MuMu.cs
+& $csc $options -out:ScreenFinder.exe ScreenFinder.cs Eyes.cs Live.cs Recorder.cs Win.cs MuMu.cs
 & $csc $options -out:VirtualBoard.exe VirtualBoard.cs Win.cs MuMu.cs
 ```
 
@@ -294,6 +320,9 @@ Macro Control Center/
 │   │   │   ├── FocusMonitor.cs           # C# Win32 Foreground Hook Source
 │   │   │   ├── FocusMonitor.exe          # Compiled binary
 │   │   │   ├── ScreenFinder.cs / .exe    # Finds pictures on the screen
+│   │   │   ├── Eyes.cs                   # Reads bars, positions and live pictures
+│   │   │   ├── Live.cs                   # Live control
+│   │   │   ├── Recorder.cs               # Pictures and values of a run
 │   │   │   ├── VirtualBoard.cs / .exe    # Keyboard and mouse without a board
 │   │   │   ├── Win.cs                    # Windows and their pictures, used by both
 │   │   │   └── MuMu.cs                   # Screen and touch of the MuMu player, used by both
@@ -302,6 +331,8 @@ Macro Control Center/
 │   │   ├── virtual.cjs                   # Runs VirtualBoard.exe in place of the board
 │   │   ├── mumu.cjs                      # Finds the MuMu players and the app in front
 │   │   ├── finder.cjs                    # Pictures of flows and ScreenFinder.exe
+│   │   ├── recordings.cjs                # Recorded runs on disk
+│   │   ├── mcp.cjs / mcpTools.cjs        # The door for an AI, and what it is told (claude.cjs and antigravity.cjs: the shortcuts for those programs, skill.cjs and skill/SKILL.md: how to play)
 │   │   ├── language.cjs                  # Thai or English for the texts of this side
 │   │   ├── stopKeys.cjs                  # F8 together with Ctrl, Alt, Shift and Win
 │   │   ├── picker.html                   # Frozen screen to capture, test and choose on
@@ -313,7 +344,7 @@ Macro Control Center/
 │   │   └── icon.png                      # Web app icon
 │   ├── src/
 │   │   ├── components/                   # React Components (RunView, MacroEditor, FlowView, SettingsView, RunBar, OverlayHUD)
-│   │   ├── services/                     # SerialManager, input modes, FocusGuard, flow model and runner, KeyCatalog, Storage, language
+│   │   ├── services/                     # SerialManager, input modes, FocusGuard, flow model and runner, formulas, recordings, AI tools, simulator, KeyCatalog, Storage, language
 │   │   ├── App.jsx                       # Main App Shell & State Router
 │   │   └── index.css                     # Colors and styles
 │   ├── scripts/ensure-electron.cjs       # Repairs an incomplete Electron install

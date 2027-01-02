@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Pause, Play, Square } from 'lucide-react';
 import { formatClock } from '../services/macroModel.js';
 import { shortcutSettings } from '../services/shortcutSettings.js';
+import { modeInfo } from '../services/inputMode.js';
 import { Hint } from './ui';
 import { t } from '../services/language.js';
 
@@ -21,6 +22,9 @@ export function useClock(isActive) {
   }, [isActive]);
 }
 
+/** Who presses the keys, next to Start */
+export const RunMode = ({ mode }) => <span className="run-mode" data-mode={mode} title={t(modeInfo(mode).help)}>{t(modeInfo(mode).short)}</span>;
+
 /** Start and stop for flows. Replaces the macro's bar while a flow is chosen or runs. */
 export function FlowRunBar({ flow, state, problem, connection, onStart, onPause, onResume, onStop }) {
   const [keys, setKeys] = useState(() => shortcutSettings.getShortcuts());
@@ -31,7 +35,7 @@ export function FlowRunBar({ flow, state, problem, connection, onStart, onPause,
   const mood = state.isActive ? (state.mode === 'run' ? 'running' : 'paused') : problem || !connection.isReady ? 'offline' : 'ready';
   const idleText = problem || (connection.isReady ? t('Ready') : connection.mode === 'board' && !connection.isConnected ? t('The board is not connected') : t('Starting'));
   const text = state.isActive
-    ? `${describeFlow(state, state.process, connection.mode)}${state.round > 1 ? t(', round {0}', state.round) : ''}, ${formatClock(Date.now() - state.startedAt)}`
+    ? `${describeFlow(state, state.process, state.inputMode)}${state.round > 1 ? t(', round {0}', state.round) : ''}, ${formatClock(Date.now() - state.startedAt)}`
     : idleText;
 
   return (
@@ -40,6 +44,7 @@ export function FlowRunBar({ flow, state, problem, connection, onStart, onPause,
         <div className="run-name"><span className="run-kind">{t('Flow')}</span><strong id="run-flow-name" className="ellipsis">{state.isActive ? state.name : flow.name}</strong></div>
         <span id="flow-state" className="run-state num" role="status"><i className="state-dot" /> <span className="ellipsis">{text}</span></span>
       </div>
+      <RunMode mode={state.isActive ? state.inputMode : connection.mode} />
       {state.isActive ? (
         <>
           {isPaused ? (

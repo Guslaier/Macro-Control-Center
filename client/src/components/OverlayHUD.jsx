@@ -93,7 +93,7 @@ export function OverlayHUD() {
           <button id="hud-stop" type="button" className="btn stop" onClick={stop} title={t('Stop the flow and hide this panel')}><Square size={11} fill="currentColor" /> {t('Stop')}</button>
         </div>
         <div className="hud-guard">
-          {isFlowIdle && isHiddenMode(mode) ? modeText : <span id="hud-flow-text" className="ellipsis small muted">{flow.mode === 'away' ? t('Open {0} to go on', mode === 'mumu' ? 'MuMu' : flow.process) : flow.text}</span>}
+          {isFlowIdle && isHiddenMode(mode) ? modeText : <span id="hud-flow-text" className="ellipsis small muted">{flow.mode === 'away' ? t('Open {0} to go on', (flow.inputMode || mode) === 'mumu' ? 'MuMu' : flow.process) : flow.text}</span>}
         </div>
       </div>
     );

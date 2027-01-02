@@ -4,16 +4,20 @@ import { MAX_LOOPS } from '../services/macroModel.js';
 import { resolveKey } from '../services/keyCatalog.js';
 import {
   MAX_BLOCKS, MAX_CONDITIONS, MAX_MINUTES, anchorOf, conditionsFromPictures, countBlocks, createBlock, duplicateBlock, findBlock,
-  insertBlocks, moveBlock, normalizeCondition, removeBlock, updateBlock
+  freeName, insertBlocks, isValueCondition, loopNumbers, moveBlock, normalizeCondition, notesOf, removeBlock, updateBlock, valueNames
 } from '../services/flowModel.js';
+import { modeOf, recordSetting } from '../services/flowControl.js';
+import { INPUT_MODES, modeInfo } from '../services/inputMode.js';
 import { askConfirm, toast } from '../services/uiBus.js';
 import { FlowList } from './FlowBlock';
 import { FlowLog } from './FlowLog';
+import { FlowValues } from './FlowValues';
+import { Recordings } from './Recordings';
 import { KeyPicker } from './KeyPicker';
 import { NumberField } from './NumberField';
-import { Menu, Segmented } from './ui';
+import { Menu, Segmented, Switch } from './ui';
 import { WindowPicker } from './WindowPicker';
-import { t } from '../services/language.js';
+import { t, useLanguage } from '../services/language.js';
 
 const LOOP_OPTIONS = [['once', 'Once'], ['count', 'Number of times'], ['infinite', 'Until stopped']];
 const DEFAULT_WAIT_MS = 10000;
@@ -25,20 +29,23 @@ export function FlowView({ store, profiles, connection, state, lines, problems, 
   const [openPalette, setOpenPalette] = useState(null);
   const [dragId, setDragId] = useState(null);
   const [dropAt, setDropAt] = useState(null);
-  const [keyBlock, setKeyBlock] = useState(null);
+  const [keyChoice, setKeyChoice] = useState(null); // { key, withMouse, onSelect } while the list of keys is open
+  const [isRecorded, setIsRecorded] = useState(recordSetting.get);
   const [isPicking, setIsPicking] = useState(false);
   const [windowError, setWindowError] = useState('');
   const importRef = useRef(null);
   const isLocked = state.isActive;
   const isOwnRun = state.flowId === flow.id; // running now, or the last one that ran
-  const isMuMu = connection.mode === 'mumu';
+  const mode = modeOf(flow);
+  const isMuMu = mode === 'mumu';
+  const language = useLanguage();
 
   // Says right away when flows are not possible in this program
   useEffect(() => {
     let isCurrent = true;
     setWindowError('');
     if (flow.process && api && !isMuMu) {
-      api.front({ process: flow.process }).then((a) => { if (isCurrent && !a.ok && a.code === 'BLOCKED') setWindowError(a.error); });
+      api.front({ process: flow.process, mode }).then((a) => { if (isCurrent && !a.ok && a.code === 'BLOCKED') setWindowError(a.error); });
     }
     return () => { isCurrent = false; };
   }, [flow.process, isMuMu]);
@@ -51,7 +58,7 @@ export function FlowView({ store, profiles, connection, state, lines, problems, 
     }
     if (isPicking) return null;
     setIsPicking(true);
-    const answer = await api[command]({ process: flow.process, ...query });
+    const answer = await api[command]({ process: flow.process, mode, ...query });
     setIsPicking(false);
     if (!answer.ok) toast('error', answer.error);
     return answer.ok ? answer.result : null;
@@ -62,6 +69,11 @@ export function FlowView({ store, profiles, connection, state, lines, problems, 
     const { block } = findBlock(f, blockId);
     return updateBlock(f, blockId, { conditions: change(block.conditions) });
   }, group);
+
+  const newValueCondition = () => {
+    const [name] = valueNames(flow);
+    return { formula: name ? `${name} < 50` : '' };
+  };
 
   const add = async (type, at) => {
     if (countBlocks(flow) >= MAX_BLOCKS) {
@@ -75,6 +87,15 @@ export function FlowView({ store, profiles, connection, state, lines, problems, 
       if (pictures.length === 0) return;
       const conditions = conditionsFromPictures(pictures).map((c) => ({ ...c, not: isGone }));
       block = createBlock('IF', { conditions, waitMs: type === 'if' ? 0 : DEFAULT_WAIT_MS });
+    } else if (type === 'case-picture') {
+      const { pictures } = await capture(2);
+      if (pictures.length === 0) return;
+      block = createBlock('CASE', { conditions: conditionsFromPictures(pictures) });
+    } else if (type === 'if-value' || type === 'case-value') {
+      block = createBlock(type === 'if-value' ? 'IF' : 'CASE', { conditions: [newValueCondition()] });
+    } else if (type === 'SET') {
+      const name = freeName(flow, 'count');
+      block = createBlock('SET', { name, formula: `${name} + 1` });
     } else {
       block = createBlock(type, type === 'MACRO' ? { macroId: profiles.find((p) => p.steps.length)?.id || '' } : {});
     }
@@ -82,11 +103,13 @@ export function FlowView({ store, profiles, connection, state, lines, problems, 
     edit((f) => insertBlocks(f, [block], at));
   };
 
+  const loops = useMemo(() => ({ loopNumbers: loopNumbers(flow), notes: notesOf(flow) }), [flow, language]);
   const problemsShown = problems.filter((p) => p.blockId === null);
   const sameSpot = (a, b) => a && a.parentId === b.parentId && a.branch === b.branch && a.index === b.index;
 
   const ctx = {
     flow,
+    ...loops,
     profiles,
     problems,
     openPalette,
@@ -97,7 +120,8 @@ export function FlowView({ store, profiles, connection, state, lines, problems, 
     edit: (id, fields, group) => edit((f) => updateBlock(f, id, fields), group),
     remove: (id) => edit((f) => removeBlock(f, id)),
     duplicate: (id) => edit((f) => duplicateBlock(f, id)),
-    pickKey: (block) => setKeyBlock(block),
+    pickKey: setKeyChoice,
+    addValueCondition: (block) => editConditions(block.id, (list) => [...list, normalizeCondition(newValueCondition())].slice(0, MAX_CONDITIONS)),
     pickPoint: async (apply) => {
       const point = await pick('pickPoint');
       if (point) apply(point);
@@ -127,8 +151,9 @@ export function FlowView({ store, profiles, connection, state, lines, problems, 
     test: async (block) => {
       const result = await pick('test', ctx.queryOf(block));
       if (!result?.chosen.length) return;
-      editConditions(block.id, (list) => list.map((c, i) => {
-        const looks = result.chosen.filter((x) => x.index === i).map((x) => x.picture);
+      const pictures = block.conditions.filter((c) => !isValueCondition(c));
+      editConditions(block.id, (list) => list.map((c) => {
+        const looks = result.chosen.filter((x) => pictures[x.index]?.id === c.id).map((x) => x.picture);
         return looks.length ? normalizeCondition({ ...c, looks: [...looks, ...c.looks] }) : c;
       }));
       toast('success', t('Remembered. That look counts from now on too.'));
@@ -197,7 +222,7 @@ export function FlowView({ store, profiles, connection, state, lines, problems, 
     if (file) onImport(text);
   };
 
-  const needsFirmware = connection.isReady && !connection.limits.live;
+  const needsFirmware = mode === 'board' && connection.mode === 'board' && connection.isReady && !connection.limits.live;
   const notices = useMemo(() => [...(windowError ? [windowError] : []), ...problemsShown.map((p) => p.text)], [windowError, problems]);
 
   if (!api) return <div className="page"><div className="notice"><AlertTriangle size={14} /> <span>{t('Flows need the desktop app, because a web page cannot see other windows.')}</span></div></div>;
@@ -242,10 +267,17 @@ export function FlowView({ store, profiles, connection, state, lines, problems, 
               : <WindowPicker id="select-flow-window" target={{ process: flow.process }} disabled={isLocked} onChoose={(process) => edit({ process })} label={t('Window the flow is for')} />}
           </span>
         </div>
+        <label className="field" style={{ flex: '1 1 150px' }}>
+          <span>{t('What presses the keys')}</span>
+          <select id="select-flow-mode" value={flow.mode} onChange={(e) => edit({ mode: e.target.value })} title={t(modeInfo(mode).help)}>
+            <option value="">{t('As in Settings ({0})', t(modeInfo(connection.settingsMode).short))}</option>
+            {INPUT_MODES.map((m) => <option key={m.id} value={m.id}>{t(m.name)}</option>)}
+          </select>
+        </label>
         <div className="field">
-          <span>{t('Repeat')}</span>
+          <span>{t('Run the whole flow')}</span>
           <div className="field-inline">
-            <Segmented id="select-flow-loop" label={t('Repeat')} value={flow.loopMode} options={LOOP_OPTIONS.map(([mode, label]) => [mode, t(label)])} onChange={(loopMode) => edit({ loopMode })} />
+            <Segmented id="select-flow-loop" label={t('Run the whole flow')} value={flow.loopMode} options={LOOP_OPTIONS.map(([mode, label]) => [mode, t(label)])} onChange={(loopMode) => edit({ loopMode })} />
             {flow.loopMode === 'count' && <NumberField min={1} max={MAX_LOOPS} value={flow.targetLoops} onCommit={(targetLoops) => edit({ targetLoops }, 'loops')} style={{ width: 62 }} aria-label={t('How many times')} />}
           </div>
         </div>
@@ -259,9 +291,12 @@ export function FlowView({ store, profiles, connection, state, lines, problems, 
         <div className="notices">{notices.map((text) => <div key={text} className="notice error"><AlertTriangle size={14} /> <span>{text}</span></div>)}</div>
       )}
 
+      <FlowValues flow={flow} mode={mode} edit={edit} pick={pick} isLocked={isLocked || isPicking} state={isOwnRun && state.isActive ? state : null} />
+
       <section className="panel flow-list" inert={isLocked || isPicking}>
         <div className="flow-tools">
           <h2>{t('Blocks')}</h2>
+          <label className="check" title={t('Keeps pictures and values of each run, to look at afterwards. They stay on this PC.')}><Switch id="switch-record" checked={isRecorded} label={t('Record runs')} onChange={(on) => { recordSetting.set(on); setIsRecorded(on); }} /> {t('Record runs')}</label>
           <button id="btn-flow-try" type="button" className="btn" onClick={() => onTry(flow)} disabled={isLocked} title={t('Looks for the pictures and writes down what it would do, but presses and clicks nothing')}><Eye size={14} /> {t('Try without clicking')}</button>
         </div>
         {flow.blocks.length === 0 && (
@@ -270,16 +305,18 @@ export function FlowView({ store, profiles, connection, state, lines, problems, 
             {flow.process || isMuMu ? t('Start with "Wait for a picture" or "If a picture is there", then say what to do.') : t('Choose the window above first. Then add a picture to look for and what to do.')}
           </div>
         )}
-        <FlowList blocks={flow.blocks} parentId={null} branch="blocks" ctx={ctx} />
+        <FlowList blocks={flow.blocks} parentId={null} branch="blocks" ctx={ctx} addLabel={flow.blocks.length ? t('Add to the end of the flow') : t('Add')} />
       </section>
 
       <FlowLog lines={isOwnRun ? lines : []} isActive={isLocked} />
+      <Recordings flow={flow} isRunning={isLocked} />
 
       <KeyPicker
-        isOpen={keyBlock !== null}
-        onClose={() => setKeyBlock(null)}
-        currentKey={keyBlock ? resolveKey(keyBlock.key).id : null}
-        onSelectKey={(key) => ctx.edit(keyBlock.id, { key })}
+        isOpen={keyChoice !== null}
+        withMouse={!!keyChoice?.withMouse}
+        onClose={() => setKeyChoice(null)}
+        currentKey={keyChoice ? resolveKey(keyChoice.key).id : null}
+        onSelectKey={(key) => keyChoice.onSelect(key)}
       />
     </div>
   );

@@ -107,7 +107,7 @@ test('searching a part of the window, and checking one spot again', { skip }, as
 test('it only looks while the chosen program is in front', { skip }, async () => {
   await ask('test-front', { process: 'chrome' });
   await assert.rejects(find([{ looks: button(1) }]), { code: 'NOT_FRONT' });
-  await ask('test-front', { process: 'game' });
+  assert.equal((await ask('to-front', { process: 'game' })).isFront, true);
   assert.equal((await find([{ looks: button(1) }])).met, true);
 });
 
@@ -127,6 +127,22 @@ test('another screen scale is reported, found once, and can be kept as a new loo
   assert.equal((await find([{ looks: [...icon(6), { file, dpi }] }])).met, true);
   assert.equal((await find([{ looks: [{ file, dpi }] }], { frozen: true, process: '' })).met, true, 'the test button works on the frozen window');
   await ask('test-dpi', { dpi: 96 });
+});
+
+test('a picture grows and shrinks with the window, without capturing it again', { skip }, async () => {
+  const plain = drawWindow();
+  const first = button(5)[0];
+  const look = { ...first, winW: plain.w, winH: plain.h };
+  for (const scale of [2, 1]) { // the drawn window only knows whole sizes
+    await show({ scale });
+    const want = grow(buttonBox(5));
+    for (let again = 0; again < 2; again++) {
+      const { met, spot, scores } = await find([{ looks: [look], min: 0.8 }]);
+      assert.ok(met && Math.abs(spot.x - want.x * scale) <= 3 && Math.abs(spot.y - want.y * scale) <= 3, `× ${scale}: ${JSON.stringify({ spot, scores })}`);
+    }
+    await show({ scale, without: [5] });
+    assert.equal((await find([{ looks: [look], min: 0.8 }])).met, false, `not there × ${scale}`);
+  }
 });
 
 test('pictures that cannot work are refused', { skip }, async () => {

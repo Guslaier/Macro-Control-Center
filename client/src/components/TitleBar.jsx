@@ -1,7 +1,8 @@
 import React, { useEffect, useState } from 'react';
-import { AppWindow, Bluetooth, Copy, Minus, Monitor, PictureInPicture2, Smartphone, Square, Usb, X } from 'lucide-react';
+import { AppWindow, Bluetooth, Bot, Copy, Minus, Monitor, PictureInPicture2, Smartphone, Square, Usb, X } from 'lucide-react';
 import { modeInfo } from '../services/inputMode.js';
 import { setLanguage, t, useLanguage } from '../services/language.js';
+import { useAiStatus } from './AiSettings';
 
 const TABS = [
   ['dashboard', 'Run'],
@@ -30,6 +31,7 @@ export function TitleBar({ currentTab, onSelectTab, connection, telemetry, hasUn
   const api = window.electronAPI;
   const [isMaximized, setIsMaximized] = useState(false);
   const isThai = useLanguage() === 'th';
+  const ai = useAiStatus();
 
   useEffect(() => {
     api?.isWindowMaximized?.().then((max) => setIsMaximized(!!max)).catch(() => {});
@@ -66,6 +68,11 @@ export function TitleBar({ currentTab, onSelectTab, connection, telemetry, hasUn
         {target && (
           <button id="link-target" type="button" className={`link-status ${isPaired ? 'ok' : ''}`} onClick={() => onSelectTab('settings')} title={t('Where the keys go')}>
             <i className="state-dot" /> <span className="ellipsis">{target}</span>
+          </button>
+        )}
+        {ai?.isListening && (
+          <button id="link-ai" type="button" className="btn quiet icon" onClick={() => onSelectTab('settings')} title={t('An AI may help in this app. Settings turns it off.')} aria-label={t('An AI may help in this app. Settings turns it off.')}>
+            <Bot size={15} />
           </button>
         )}
         <button id="btn-language" type="button" className="btn quiet language" onClick={() => setLanguage(isThai ? 'en' : 'th')} title={isThai ? 'Switch to English' : 'เปลี่ยนเป็นภาษาไทย'} aria-label={isThai ? 'Switch to English' : 'เปลี่ยนเป็นภาษาไทย'}>

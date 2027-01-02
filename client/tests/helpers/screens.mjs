@@ -89,3 +89,40 @@ export function drawWindow({ dark = false, scale = 1, without = [], withoutIcon 
   }
   return c;
 }
+
+export const GAME = { yellow: [240, 190, 60], green: [90, 210, 120], red: [230, 70, 70] };
+/** Where the parts of the panel of drawGame are, seen from its corner, at scale 1 */
+export const PANEL = {
+  title: { x: 10, y: 8, w: 120, h: 16 }, bar: { x: 12, y: 178, w: 216, h: 10 }, column: { x: 20, y: 36, w: 24, h: 130 }, radar: { x: 90, y: 40, w: 100, h: 100 }, small: { x: 48, y: 36, w: 36, h: 130 }
+};
+/**
+ * A window with look-alike buttons and a game panel in front of them: a yellow bar, and a column with
+ * a green box and a small red mark. `radar` shows something large whose small copy moves in the column
+ * next to it. All numbers are 0 to 100, from the left or from the bottom.
+ */
+export function drawGame({ bar = 50, box = 30, mark = 70, copy = 50, at = { x: 520, y: 40 }, scale = 1, hidden = false, look = 1 } = {}) {
+  const c = drawWindow();
+  if (hidden) return c;
+  const s = (v) => Math.round(v * scale);
+  const put = (r, color) => c.rect(at.x + s(r.x), at.y + s(r.y), Math.max(1, s(r.w)), Math.max(1, s(r.h)), color);
+  put({ x: 0, y: 0, w: 240, h: 200 }, [24, 27, 34]);
+  const letters = random(77);
+  for (let j = 0; j < 4; j++) for (let i = 0; i < 30; i++) if (letters() > 0.5) put({ x: PANEL.title.x + i * 4, y: PANEL.title.y + j * 4, w: 4, h: 4 }, [225, 228, 235]);
+  const { bar: b, column: k, radar: r, small: m } = PANEL;
+  put({ x: b.x - 2, y: b.y - 2, w: b.w + 4, h: b.h + 4 }, [90, 96, 110]);
+  put(b, [40, 44, 54]);
+  if (bar > 0) put({ ...b, w: (b.w * bar) / 100 }, GAME.yellow);
+  put(k, [40, 44, 54]);
+  put({ x: k.x, y: k.y + k.h * (1 - box / 100) - 14, w: k.w, h: 28 }, GAME.green);
+  put({ x: k.x + 4, y: k.y + k.h * (1 - mark / 100) - 3, w: 16, h: 6 }, GAME.red);
+  put(m, [34, 48, 70]);
+  put(r, [34, 48, 70]);
+  // A shape in three colors, large and small
+  const shape = random(300 + look);
+  const isEdge = (i) => i < 4 || i > 11 || i % 4 === 0 || i % 4 === 3; // so that it fills its square
+  const cells = Array.from({ length: 16 }, (_, i) => (shape() > 0.45 || isEdge(i) ? [[250, 150, 60], [250, 235, 210], [60, 30, 20]][Math.floor(shape() * 3)] : null));
+  const draw = (x, y, cell) => cells.forEach((color, i) => color && put({ x: x + (i % 4) * cell, y: y + Math.floor(i / 4) * cell, w: cell, h: cell }, color));
+  draw(r.x + 18, r.y + 18, 16);
+  draw(m.x + 2, m.y + m.h * (1 - copy / 100) - 16, 8);
+  return c;
+}

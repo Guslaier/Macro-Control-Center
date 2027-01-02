@@ -1,5 +1,6 @@
 // The four ways this app can press keys and move a mouse.
 export const INPUT_MODE_KEY = 'macro_control_input_mode'; // main.cjs reads it too
+export const ACTIVE_MODE_KEY = 'macro_control_active_mode'; // the one in use right now, for the HUD
 export const WINDOW_TARGET_KEY = 'macro_control_window_target';
 export const MUMU_PLAYER_KEY = 'macro_control_mumu_player';
 
@@ -13,4 +14,9 @@ export const modeInfo = (id) => INPUT_MODES.find((m) => m.id === id) || INPUT_MO
 
 /** The real mouse and keyboard stay free, and the window does not have to be in front */
 export const isHiddenMode = (id) => id === 'window' || id === 'mumu';
+
+/** Programs that are known to ignore what is pressed in the background */
+const NEEDS_REAL_INPUT = new Set(['robloxplayerbeta']);
+export const ignoresBackground = (process) => NEEDS_REAL_INPUT.has(String(process || '').toLowerCase().replace(/\.exe$/, ''));
+
 export const portOfMode = (id) => `virtual:${id}`;

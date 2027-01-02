@@ -1,10 +1,14 @@
 import React, { useEffect, useState } from 'react';
 import {
-  ArrowUpDown, Clock, Copy, Crosshair, GripVertical, Keyboard, ListVideo, MousePointer2, MousePointerClick, Move, OctagonX,
-  Plus, Repeat, ScanSearch, SlidersHorizontal, Trash2, X
+  ArrowUpDown, Calculator, Clock, Copy, CornerLeftUp, Crosshair, Gamepad2, Gauge, GripVertical, Keyboard, ListVideo, LogOut, MousePointer2, MousePointerClick, Move, OctagonX,
+  Plus, Repeat, ScanSearch, SlidersHorizontal, Split, Trash2, X
 } from 'lucide-react';
 import { MAX_JITTER_MS, MAX_LOOPS } from '../services/macroModel.js';
-import { MAX_CONDITIONS, MAX_LOOKS, MAX_OFFSET, MAX_SCROLL, MAX_WAIT_MS, anchorOf, isNearUsed, sourceOf } from '../services/flowModel.js';
+import {
+  MAX_CASES, MAX_CONDITIONS, MAX_LOOKS, MAX_MINUTES, MAX_OFFSET, MAX_RULES, MAX_SCROLL, MAX_WAIT_MS, RULE_KINDS, anchorOf, createRule, isCheck, isNearUsed, isValueCondition,
+  loopLeftBy, loopsAround, sensorNames, sourceOf, valueNames
+} from '../services/flowModel.js';
+import { ConditionField, FormulaField } from './FormulaField';
 import { KeyCap } from './MacroSequence';
 import { NumberField } from './NumberField';
 import { Segmented } from './ui';
@@ -12,24 +16,35 @@ import { t, useLanguage } from '../services/language.js';
 
 const ICONS = {
   IF: ScanSearch, REPEAT: Repeat, CLICK: MousePointerClick, MOVE: MousePointer2, DRAG: Move, SCROLL: ArrowUpDown,
-  KEY: Keyboard, WAIT: Clock, MACRO: ListVideo, STOP: OctagonX
+  KEY: Keyboard, WAIT: Clock, MACRO: ListVideo, BREAK: LogOut, STOP: OctagonX, SELECT: Split, CASE: ScanSearch, SET: Calculator, LIVE: Gamepad2
 };
-const NAMES = { REPEAT: 'Repeat', CLICK: 'Click', MOVE: 'Move mouse', DRAG: 'Drag', SCROLL: 'Scroll', KEY: 'Key', WAIT: 'Wait', MACRO: 'Run macro', STOP: 'Stop the flow' };
+const NAMES = { SELECT: 'Wait for one of several', SET: 'Calculate', LIVE: 'Live control', BREAK: 'Leave', CLICK: 'Click', MOVE: 'Move mouse', DRAG: 'Drag', SCROLL: 'Scroll', KEY: 'Key', WAIT: 'Wait', MACRO: 'Run macro', STOP: 'Stop the flow' };
 
-/** What "+ Add" offers. The first three start by capturing a picture. */
+/** What "+ Add" offers. The ones about a picture start by capturing it. */
 export const PALETTE = [
-  ['if', 'If a picture is there', ScanSearch],
-  ['wait-for', 'Wait for a picture', ScanSearch],
-  ['wait-gone', 'Wait until it is gone', ScanSearch],
-  ['CLICK', 'Click', MousePointerClick],
-  ['KEY', 'Key', Keyboard],
-  ['WAIT', 'Wait', Clock],
-  ['MACRO', 'Run macro', ListVideo],
-  ['MOVE', 'Move mouse', MousePointer2],
-  ['DRAG', 'Drag', Move],
-  ['SCROLL', 'Scroll', ArrowUpDown],
-  ['REPEAT', 'Repeat', Repeat],
-  ['STOP', 'Stop the flow', OctagonX]
+  ['Look', [
+    ['if', 'If a picture is there', ScanSearch],
+    ['if-value', 'If a value is…', Gauge],
+    ['wait-for', 'Wait for a picture', ScanSearch],
+    ['wait-gone', 'Wait until it is gone', ScanSearch],
+    ['SELECT', 'Wait for one of several', Split]
+  ]],
+  ['Do', [
+    ['CLICK', 'Click', MousePointerClick],
+    ['KEY', 'Key', Keyboard],
+    ['MACRO', 'Run macro', ListVideo],
+    ['MOVE', 'Move mouse', MousePointer2],
+    ['DRAG', 'Drag', Move],
+    ['SCROLL', 'Scroll', ArrowUpDown],
+    ['LIVE', 'Live control', Gamepad2]
+  ]],
+  ['Order', [
+    ['WAIT', 'Wait', Clock],
+    ['SET', 'Calculate or count', Calculator],
+    ['REPEAT', 'Loop (repeat)', Repeat],
+    ['BREAK', 'Leave loop', LogOut],
+    ['STOP', 'Stop the flow', OctagonX]
+  ]]
 ];
 
 const thumbs = new Map(); // picture id -> promise of a data URL
@@ -81,7 +96,7 @@ const PointButton = ({ point, onPick }) => (
 const ClickKind = ({ block, ctx }) => (
   <select data-field="button" value={block.double ? 'double' : block.button} onChange={(e) => ctx.edit(block.id, e.target.value === 'double' ? { button: 'left', double: true } : { button: e.target.value, double: false })} aria-label={t('Kind of click')} style={{ width: 70 }}>
     <option value="left">{t('Left')}</option>
-    <option value="double">{t('Double')}</option>
+    {block.action === 'CLICK' && <option value="double">{t('Double')}</option>}
     <option value="right">{t('Right')}</option>
     <option value="middle">{t('Middle')}</option>
   </select>
@@ -90,14 +105,48 @@ const ClickKind = ({ block, ctx }) => (
 const EDITORS = {
   REPEAT: ({ block, ctx }) => (
     <>
-      <Segmented label={t('How often')} value={block.forever} options={[[false, t('Times')], [true, t('Until stopped')]]} onChange={(forever) => ctx.edit(block.id, { forever })} />
-      {!block.forever && <NumberField min={1} max={MAX_LOOPS} value={block.count} onCommit={(count) => ctx.edit(block.id, { count }, `count-${block.id}`)} aria-label={t('How many times')} style={{ width: 62 }} />}
+      <Segmented label={t('How often')} value={block.forever} options={[[false, t('Times')], [true, t('Without end')]]} onChange={(forever) => ctx.edit(block.id, { forever })} />
+      {!block.forever && <span className="field-inline"><NumberField min={1} max={MAX_LOOPS} value={block.count} onCommit={(count) => ctx.edit(block.id, { count }, `count-${block.id}`)} aria-label={t('How many times')} style={{ width: 62 }} /> {t('rounds')}</span>}
+      <span className="field-inline" title={t('Leaves the loop after this long, even in the middle of a round. 0 means no limit.')}>{t('at most')} <NumberField data-field="max-time" min={0} max={MAX_MINUTES * 60} value={Math.round(block.maxMs / 1000)} onCommit={(s) => ctx.edit(block.id, { maxMs: s * 1000 }, `max-${block.id}`)} aria-label={t('Time limit of the loop in seconds')} style={{ width: 56 }} /> {t('s')}</span>
     </>
   ),
+  SELECT: ({ block, ctx }) => (
+    <span className="field-inline">{t('wait up to')} <NumberField data-field="wait" min={0} max={MAX_WAIT_MS / 1000} value={Math.round(block.waitMs / 1000)} onCommit={(s) => ctx.edit(block.id, { waitMs: s * 1000 }, `wait-${block.id}`)} aria-label={t('Seconds to wait')} style={{ width: 52 }} /> {t('s')}</span>
+  ),
+  SET: ({ block, ctx }) => (
+    <>
+      <input type="text" data-field="name" maxLength={24} spellCheck={false} value={block.name} onChange={(e) => ctx.edit(block.id, { name: e.target.value }, `name-${block.id}`)} aria-label={t('Name of the value')} placeholder={t('name')} style={{ width: 88 }} />
+      <span>=</span>
+      <FormulaField value={block.formula} names={valueNames(ctx.flow)} onChange={(formula) => ctx.edit(block.id, { formula }, `formula-${block.id}`)} field="formula" label={t('Formula')} placeholder={t('for example {0}', 'count + 1')} width={150} />
+    </>
+  ),
+  LIVE: ({ block, ctx }) => (
+    <span className="field-inline">{t('at most')} <NumberField data-field="max-time" min={1} max={MAX_WAIT_MS / 1000} value={Math.max(1, Math.round(block.maxMs / 1000))} onCommit={(s) => ctx.edit(block.id, { maxMs: s * 1000 }, `max-${block.id}`)} aria-label={t('Time limit in seconds')} style={{ width: 52 }} /> {t('s')}</span>
+  ),
+  BREAK: ({ block, ctx }) => {
+    const loops = loopsAround(ctx.flow, block.id);
+    if (loops.length === 0) return <strong className="flow-title">{t('a loop')}</strong>;
+    const nameOf = (loop) => t('Loop {0}', ctx.loopNumbers.get(loop.id));
+    return (
+      <>
+        {loops.length === 1 ? <strong className="flow-title loop-name">{nameOf(loops[0])}</strong> : (
+          <select data-field="loop" className="loop-name" style={{ width: 150 }} value={Math.min(block.levels, loops.length)} onChange={(e) => ctx.edit(block.id, { levels: Number(e.target.value) })} aria-label={t('Loop to leave')}>
+            {loops.map((loop, i) => <option key={loop.id} value={i + 1}>{i === 0 ? t('{0} (the one it is in)', nameOf(loop)) : nameOf(loop)}</option>)}
+          </select>
+        )}
+        <span className="small muted">{t('and go on after it')}</span>
+      </>
+    );
+  },
   CLICK: ({ block, ctx }) => (
     <>
+      <select data-field="action" value={block.action} onChange={(e) => ctx.edit(block.id, { action: e.target.value, double: false })} aria-label={t('What to do with the button')} style={{ width: 84 }}>
+        <option value="CLICK">{t('Click once')}</option>
+        <option value="DOWN">{t('Hold')}</option>
+        <option value="UP">{t('Release')}</option>
+      </select>
       <ClickKind block={block} ctx={ctx} />
-      <PlaceEditor block={block} ctx={ctx} />
+      {block.action !== 'UP' && <PlaceEditor block={block} ctx={ctx} />}
     </>
   ),
   MOVE: ({ block, ctx }) => <PlaceEditor block={block} ctx={ctx} />,
@@ -137,7 +186,7 @@ const EDITORS = {
         <option value="DOWN">{t('Hold')}</option>
         <option value="UP">{t('Release')}</option>
       </select>
-      <button type="button" className="step-key-set flow-key" onClick={() => ctx.pickKey(block)} title={t('Choose a key')}><KeyCap step={block} /></button>
+      <button type="button" className="step-key-set flow-key" onClick={() => ctx.pickKey({ key: block.key, onSelect: (key) => ctx.edit(block.id, { key }) })} title={t('Choose a key')}><KeyCap step={block} /></button>
       {block.action === 'TAP' && <span className="field-inline">{t('for')} <NumberField min={5} max={60000} value={block.duration} onCommit={(duration) => ctx.edit(block.id, { duration }, `dur-${block.id}`)} aria-label={t('Milliseconds')} style={{ width: 58 }} /> {t('ms')}</span>}
     </>
   ),
@@ -158,10 +207,28 @@ const EDITORS = {
   )
 };
 
+/** A condition about numbers, in between the ones about pictures */
+function ValueConditionRow({ block, condition, index, ctx }) {
+  const names = valueNames(ctx.flow);
+  return (
+    <div className="condition" data-condition={index}>
+      <div className="condition-main">
+        {block.conditions.length > 1 && <span className="condition-join">{index === 0 ? '' : block.match === 'all' ? t('and') : t('or')}</span>}
+        <Gauge size={14} className="flow-icon" />
+        {names.length === 0 && !condition.formula ? <span className="small muted">{t('Add a value at the top first.')}</span> : (
+          <ConditionField value={condition.formula} names={names} onChange={(formula) => ctx.editCondition(block.id, condition.id, { formula }, `formula-${condition.id}`)} />
+        )}
+        <span className="spacer" />
+        <button type="button" className="btn quiet icon" onClick={() => ctx.removeCondition(block.id, condition.id)} title={t('Remove this condition')} aria-label={t('Remove this condition')}><X size={14} /></button>
+      </div>
+    </div>
+  );
+}
+
 function ConditionRow({ block, condition, index, ctx }) {
   const [isOpen, setIsOpen] = useState(false);
   const set = (fields, group) => ctx.editCondition(block.id, condition.id, fields, group);
-  const name = t('Picture {0}', index + 1);
+  const name = t('Picture {0}', block.conditions.filter((c) => !isValueCondition(c)).indexOf(condition) + 1);
   const anchor = anchorOf(block);
   const canBeNear = block.match === 'all' && condition.near && condition.near.from === anchor?.id;
   return (
@@ -181,7 +248,7 @@ function ConditionRow({ block, condition, index, ctx }) {
         <div className="condition-more">
           <label className="check"><input type="checkbox" checked={condition.color} onChange={(e) => set({ color: e.target.checked })} /> {t('Color must match too')}</label>
           {canBeNear && (
-            <label className="check"><input type="checkbox" checked={isNearUsed(block, condition)} onChange={(e) => set({ near: { ...condition.near, on: e.target.checked } })} /> {t('Must be in the same place next to picture')} {block.conditions.indexOf(anchor) + 1}</label>
+            <label className="check"><input type="checkbox" checked={isNearUsed(block, condition)} onChange={(e) => set({ near: { ...condition.near, on: e.target.checked } })} /> {t('Must be in the same place next to picture')} {block.conditions.filter((c) => !isValueCondition(c)).indexOf(anchor) + 1}</label>
           )}
           <div className="looks">
             <span>{t('Counts as the same:')}</span>
@@ -201,21 +268,114 @@ function ConditionRow({ block, condition, index, ctx }) {
 
 function IfBlock({ block, ctx }) {
   const setWait = (seconds) => ctx.edit(block.id, { waitMs: seconds * 1000 }, `wait-${block.id}`);
+  const pictures = block.conditions.filter((c) => !isValueCondition(c)).length;
+  const isOnlyValues = pictures === 0 && block.conditions.length > 0;
   return (
     <div className="if-body">
-      {block.conditions.map((c, i) => <ConditionRow key={c.id} block={block} condition={c} index={i} ctx={ctx} />)}
+      {block.conditions.map((c, i) => (isValueCondition(c)
+        ? <ValueConditionRow key={c.id} block={block} condition={c} index={i} ctx={ctx} />
+        : <ConditionRow key={c.id} block={block} condition={c} index={i} ctx={ctx} />))}
       <div className="if-tools">
-        {block.conditions.length < MAX_CONDITIONS && <button type="button" className="btn quiet" data-action="add-picture" onClick={() => ctx.addPictures(block)}><Plus size={13} /> {block.conditions.length ? t('And another picture') : t('Capture a picture')}</button>}
+        {block.conditions.length < MAX_CONDITIONS && <button type="button" className="btn quiet" data-action="add-picture" onClick={() => ctx.addPictures(block)}><Plus size={13} /> {pictures ? t('And another picture') : t('Capture a picture')}</button>}
+        {block.conditions.length < MAX_CONDITIONS && <button type="button" className="btn quiet" data-action="add-condition" onClick={() => ctx.addValueCondition(block)} title={t('A condition about a value, such as a bar that is less than half full')}><Plus size={13} /> {t('Value')}</button>}
         {block.conditions.length > 1 && <Segmented label={t('How many have to fit')} value={block.match} options={[['all', t('all (and)')], ['any', t('any (or)')]]} onChange={(match) => ctx.edit(block.id, { match })} />}
-        <button type="button" className="btn quiet" data-action="area" onClick={() => ctx.pickArea(block)} title={t('A smaller part is faster and safer')}>{block.area ? t('Searches in a part') : t('Searches the whole window')}</button>
-        {block.area && <button type="button" className="btn quiet icon" onClick={() => ctx.edit(block.id, { area: null })} title={t('Search the whole window again')} aria-label={t('Search the whole window again')}><X size={13} /></button>}
+        {!isOnlyValues && <button type="button" className="btn quiet" data-action="area" onClick={() => ctx.pickArea(block)} title={t('A smaller part is faster and safer')}>{!block.area ? t('Searches the whole window') : block.area.on ? t('Searches in a panel') : t('Searches in a part')}</button>}
+        {block.area && !isOnlyValues && <button type="button" className="btn quiet icon" onClick={() => ctx.edit(block.id, { area: null })} title={t('Search the whole window again')} aria-label={t('Search the whole window again')}><X size={13} /></button>}
         <span className="spacer" />
-        <span className="field-inline">{t('wait up to')} <NumberField data-field="wait" min={0} max={MAX_WAIT_MS / 1000} value={Math.round(block.waitMs / 1000)} onCommit={setWait} aria-label={t('Seconds to wait')} style={{ width: 48 }} /> {t('s')}</span>
-        <button type="button" className="btn" data-action="test" disabled={block.conditions.length === 0} onClick={() => ctx.test(block)} title={t('Shows on the screen what is found right now')}><ScanSearch size={13} /> {t('Test')}</button>
+        {block.type === 'IF' && <span className="field-inline">{t('wait up to')} <NumberField data-field="wait" min={0} max={MAX_WAIT_MS / 1000} value={Math.round(block.waitMs / 1000)} onCommit={setWait} aria-label={t('Seconds to wait')} style={{ width: 48 }} /> {t('s')}</span>}
+        {!isOnlyValues && <button type="button" className="btn" data-action="test" disabled={pictures === 0} onClick={() => ctx.test(block)} title={t('Shows on the screen what is found right now')}><ScanSearch size={13} /> {t('Test')}</button>}
       </div>
     </div>
   );
 }
+
+const RULE_NAMES = { follow: 'Keep on target', when: 'Hold while…', release: 'Let go at the right moment' };
+
+/** One key of live control, and what decides whether it is held */
+function RuleRow({ block, rule, ctx }) {
+  const [isOpen, setIsOpen] = useState(false);
+  const readings = sensorNames(ctx.flow);
+  const names = valueNames(ctx.flow);
+  const set = (fields, group) => ctx.edit(block.id, { rules: block.rules.map((r) => (r.id === rule.id ? { ...r, ...fields } : r)) }, group && `${group}-${rule.id}`);
+  const remove = () => ctx.edit(block.id, { rules: block.rules.filter((r) => r.id !== rule.id) });
+  const number = (field, text, min, max, title, step) => (
+    <label className="field-inline" title={t(title)}>{t(text)} {step
+      ? <input type="number" step={step} min={min} max={max} data-field={field} defaultValue={rule[field]} key={rule[field]} onBlur={(e) => { const n = Number(e.target.value); if (e.target.value !== '' && Number.isFinite(n)) set({ [field]: Math.max(min, Math.min(max, n)) }, field); }} style={{ width: 58 }} />
+      : <NumberField data-field={field} min={min} max={max} value={rule[field]} onCommit={(n) => set({ [field]: n }, field)} style={{ width: 58 }} />}</label>
+  );
+  const valueSelect = (
+    <select data-field="watched" value={rule.value} onChange={(e) => set({ value: e.target.value })} aria-label={t('Value to watch')} style={{ width: 104 }}>
+      {!readings.includes(rule.value) && <option value={rule.value}>{rule.value || t('Choose a value')}</option>}
+      {readings.map((n) => <option key={n} value={n}>{n}</option>)}
+    </select>
+  );
+  return (
+    <div className="condition rule" data-rule={rule.kind}>
+      <div className="condition-main">
+        <select data-field="kind" value={rule.kind} onChange={(e) => set({ kind: e.target.value })} aria-label={t('Kind of control')} style={{ width: 150 }}>
+          {RULE_KINDS.map((kind) => <option key={kind} value={kind}>{t(RULE_NAMES[kind])}</option>)}
+        </select>
+        <button type="button" className="step-key-set flow-key" data-action="rule-key" onClick={() => ctx.pickKey({ key: rule.key, withMouse: true, onSelect: (key) => set({ key }) })} title={t('Choose a key or a mouse button')}><KeyCap step={{ key: rule.key, action: 'TAP' }} /></button>
+        {rule.kind === 'follow' && (
+          <>
+            <span className="field-inline">{t('keeps')} {valueSelect}</span>
+            <span className="field-inline grow">{t('at')} <FormulaField value={rule.target} names={names} live onChange={(target) => set({ target }, 'target')} field="target" label={t('Target')} placeholder={t('a value or a number')} width={110} /></span>
+            <Segmented label={t('What holding it does')} value={rule.up} options={[[true, t('holding: more')], [false, t('holding: less')]]} onChange={(up) => set({ up })} />
+          </>
+        )}
+        {rule.kind === 'when' && <span className="field-inline grow">{t('while')} <FormulaField value={rule.on} names={names} live onChange={(on) => set({ on }, 'on')} field="on" label={t('Held while')} placeholder={`${readings[0] || 'bar'} < 40`} width={150} /></span>}
+        {rule.kind === 'release' && (
+          <>
+            <span className="field-inline">{t('when')} {valueSelect}</span>
+            {number('level', 'reaches', 0, 100, 'The key is held from the start and let go of when the value gets here', 'any')}
+          </>
+        )}
+        <span className="spacer" />
+        <button type="button" className="btn quiet icon" data-action="rule-options" aria-expanded={isOpen} onClick={() => setIsOpen((v) => !v)} title={t('Fine tuning')} aria-label={t('Fine tuning')}><SlidersHorizontal size={13} /></button>
+        <button type="button" className="btn quiet icon" onClick={remove} title={t('Remove this key')} aria-label={t('Remove this key')}><X size={14} /></button>
+      </div>
+      {isOpen && (
+        <div className="condition-more">
+          {rule.kind === 'follow' && (
+            <>
+              {number('lead', 'looks ahead (ms)', 0, 2000, 'How far ahead the value is guessed from its speed. More brakes earlier.')}
+              {number('targetLead', 'target ahead (ms)', 0, 2000, 'The same for the target, when it moves')}
+              {number('shift', 'aims higher by', -100, 100, 'Added to the target', 'any')}
+              {number('dead', 'quiet zone ±', 0, 50, 'Inside of this nothing changes, so the key does not flutter', 'any')}
+            </>
+          )}
+          {rule.kind === 'when' && <span className="field-inline grow">{t('until')} <FormulaField value={rule.off} names={names} live onChange={(off) => set({ off }, 'off')} field="off" label={t('Held until')} placeholder={t('as soon as that is over')} width={150} /></span>}
+          {rule.kind === 'release'
+            ? number('late', 'later by (ms)', -500, 500, 'For games that react early or late. Negative is earlier.')
+            : number('sure', 'looks in a row', 1, 20, 'So many looks have to agree before the key changes')}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function LiveBlock({ block, ctx }) {
+  const names = valueNames(ctx.flow);
+  const readings = sensorNames(ctx.flow);
+  const addRule = () => ctx.edit(block.id, { rules: [...block.rules, createRule({ kind: 'follow', value: readings[0] || '', target: readings[1] || '50' })] });
+  return (
+    <div className="if-body">
+      {readings.length === 0 && <p className="small muted live-hint">{t('Live control needs values from the screen. Add one at the top first.')}</p>}
+      {block.rules.map((rule) => <RuleRow key={rule.id} block={block} rule={rule} ctx={ctx} />)}
+      <div className="if-tools">
+        {block.rules.length < MAX_RULES && <button type="button" className="btn quiet" data-action="add-rule" onClick={addRule}><Plus size={13} /> {t('Key to control')}</button>}
+        <span className="field-inline grow">{t('ends when')} <FormulaField value={block.until} names={names} live onChange={(until) => ctx.edit(block.id, { until }, `until-${block.id}`)} field="until" label={t('Ends when')} placeholder={readings[0] ? `age(${readings[0]}) > 0.5` : t('the time is over')} width={150} /></span>
+        {block.until.trim() && <span className="field-inline" title={t('So many looks have to agree before it ends')}><NumberField min={1} max={60} value={block.sure} onCommit={(sure) => ctx.edit(block.id, { sure }, `sure-${block.id}`)} aria-label={t('Looks in a row')} style={{ width: 46 }} /> {t('looks in a row')}</span>}
+      </div>
+    </div>
+  );
+}
+
+/** Loops inside each other get different colors. "Leave" has the color of the loop it leaves. */
+const loopColor = (block, flow) => {
+  const loop = block.type === 'BREAK' ? loopLeftBy(flow, block) : block.type === 'REPEAT' ? block : null;
+  return loop && `loop-${loopsAround(flow, loop.id).length % 3}`;
+};
 
 export const FlowBlock = React.memo(function FlowBlock({ block, index, parentId, branch, ctx }) {
   useLanguage(); // draws it again, although none of its own data changed
@@ -223,8 +383,10 @@ export const FlowBlock = React.memo(function FlowBlock({ block, index, parentId,
   const Editor = EDITORS[block.type];
   const problem = ctx.problems.find((p) => p.blockId === block.id);
   const at = { parentId, branch, index };
-  const isWait = block.type === 'IF' && block.waitMs > 0;
-  const className = ['flow-block', ctx.currentId === block.id && 'current', ctx.dragId === block.id && 'dragged', ctx.isDropAt(at) && 'drop-target', problem && 'has-problem'].filter(Boolean).join(' ');
+  const isWait = (block.type === 'IF' && block.waitMs > 0) || block.type === 'SELECT' || block.type === 'LIVE';
+  const loopNumber = ctx.loopNumbers.get(block.id);
+  const note = ctx.notes.get(block.id);
+  const className = ['flow-block', loopColor(block, ctx.flow), ctx.currentId === block.id && 'current', ctx.dragId === block.id && 'dragged', ctx.isDropAt(at) && 'drop-target', problem && 'has-problem'].filter(Boolean).join(' ');
 
   return (
     <div className={className} data-block={block.type} data-block-id={block.id}>
@@ -240,7 +402,7 @@ export const FlowBlock = React.memo(function FlowBlock({ block, index, parentId,
           aria-label={t('Move this block')}
         ><GripVertical size={12} /></button>
         <Icon size={14} className="flow-icon" />
-        <strong className="flow-title">{block.type === 'IF' ? (isWait ? t('Wait until') : t('If')) : t(NAMES[block.type])}</strong>
+        <strong className="flow-title">{block.type === 'IF' ? (isWait ? t('Wait until') : t('If')) : block.type === 'CASE' ? t('Choice {0}', index + 1) : loopNumber ? t('Loop {0}', loopNumber) : t(NAMES[block.type])}</strong>
         {Editor && <Editor block={block} ctx={ctx} />}
         <span className="spacer" />
         <div className="step-actions">
@@ -248,41 +410,68 @@ export const FlowBlock = React.memo(function FlowBlock({ block, index, parentId,
           <button type="button" className="btn quiet icon" data-action="delete" onClick={() => ctx.remove(block.id)} title={t('Delete')} aria-label={t('Delete this block')}><Trash2 size={13} /></button>
         </div>
       </div>
-      {block.type === 'IF' && <IfBlock block={block} ctx={ctx} />}
+      {isCheck(block) && <IfBlock block={block} ctx={ctx} />}
+      {block.type === 'LIVE' && <LiveBlock block={block} ctx={ctx} />}
       {problem && <p className="flow-problem">{problem.text}</p>}
-      {block.type === 'IF' && (
-        <>
-          <Branch label={t('Then')} mood="yes" blocks={block.then} parentId={block.id} branch="then" ctx={ctx} />
-          <Branch label={isWait ? t('If the time is over') : t('Otherwise')} mood="no" blocks={block.else} parentId={block.id} branch="else" ctx={ctx} />
-        </>
+      {note && <p className="flow-problem note">{note}</p>}
+      {block.type === 'SELECT' && <CaseList block={block} ctx={ctx} />}
+      {isCheck(block) && <Branch label={t('Then')} mood="yes" blocks={block.then} parentId={block.id} branch="then" ctx={ctx} />}
+      {block.else && <Branch label={isWait ? t('If the time is over') : t('Otherwise')} mood="no" blocks={block.else} parentId={block.id} branch="else" ctx={ctx} />}
+      {block.type === 'REPEAT' && (
+        <Branch label={t('In each round of loop {0}', loopNumber)} mood="loop" blocks={block.body} parentId={block.id} branch="body" ctx={ctx} addLabel={t('Add to loop {0}', loopNumber)}>
+          <p className="flow-loop-end"><CornerLeftUp size={12} /> {t('End of loop {0}, back to its start', loopNumber)}</p>
+        </Branch>
       )}
-      {block.type === 'REPEAT' && <Branch label={t('Each time')} mood="loop" blocks={block.body} parentId={block.id} branch="body" ctx={ctx} />}
     </div>
   );
 });
 
-const Branch = ({ label, mood, ...list }) => (
+/** The choices of a SELECT. The first one that is there decides how it goes on. */
+function CaseList({ block, ctx }) {
+  const end = { parentId: block.id, branch: 'cases', index: block.cases.length };
+  return (
+    <div className="flow-branch cases" data-branch="cases">
+      <span className="flow-branch-label">{t('The first one that is there counts')}</span>
+      {block.cases.map((c, i) => <FlowBlock key={c.id} block={c} index={i} parentId={block.id} branch="cases" ctx={ctx} />)}
+      {block.cases.length < MAX_CASES && (
+        <div className={`flow-add ${ctx.isDropAt(end) ? 'drop-target' : ''}`} onDragOver={(e) => ctx.dragOver(e, end)} onDrop={(e) => ctx.drop(e, end)}>
+          <button type="button" className="btn quiet" data-action="add-case-picture" onClick={() => ctx.add('case-picture', end)}><Plus size={13} /> {t('Choice: a picture')}</button>
+          <button type="button" className="btn quiet" data-action="add-case-value" onClick={() => ctx.add('case-value', end)}><Plus size={13} /> {t('Choice: a value')}</button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+const Branch = ({ label, mood, children, ...list }) => (
   <div className={`flow-branch ${mood}`} data-branch={list.branch}>
     <span className="flow-branch-label">{label}</span>
     <FlowList {...list} />
+    {children}
   </div>
 );
 
-export function FlowList({ blocks, parentId, branch, ctx }) {
+export function FlowList({ blocks, parentId, branch, ctx, addLabel = t('Add') }) {
   const key = `${parentId || ''}/${branch}`;
   const isOpen = ctx.openPalette === key;
   const end = { parentId, branch, index: blocks.length };
+  const isInLoop = !!parentId && (ctx.loopNumbers.has(parentId) || loopsAround(ctx.flow, parentId).length > 0);
   return (
     <>
       {blocks.map((b, i) => <FlowBlock key={b.id} block={b} index={i} parentId={parentId} branch={branch} ctx={ctx} />)}
       <div className={`flow-add ${ctx.isDropAt(end) ? 'drop-target' : ''}`} onDragOver={(e) => ctx.dragOver(e, end)} onDrop={(e) => ctx.drop(e, end)}>
         {isOpen ? (
           <div className="palette" role="group" aria-label={t('Block to add')}>
-            {PALETTE.map(([type, label, Icon]) => <button key={type} type="button" className="btn" data-add={type} onClick={() => ctx.add(type, end)}><Icon size={13} /> {t(label)}</button>)}
+            {PALETTE.map(([title, entries]) => (
+              <div key={title} className="palette-group">
+                <span className="small muted">{t(title)}</span>
+                <div>{entries.map(([type, label, Icon]) => <button key={type} type="button" className="btn" data-add={type} disabled={type === 'BREAK' && !isInLoop} title={type === 'BREAK' && !isInLoop ? t('Only inside a loop') : undefined} onClick={() => ctx.add(type, end)}><Icon size={13} /> {t(label)}</button>)}</div>
+              </div>
+            ))}
             <button type="button" className="btn quiet icon" onClick={() => ctx.setOpenPalette(null)} aria-label={t('Close')} title={t('Close')}><X size={14} /></button>
           </div>
         ) : (
-          <button type="button" className="btn quiet" data-action="add" onClick={() => ctx.setOpenPalette(key)}><Plus size={13} /> {t('Add')}</button>
+          <button type="button" className="btn quiet" data-action="add" onClick={() => ctx.setOpenPalette(key)}><Plus size={13} /> {addLabel}</button>
         )}
       </div>
     </>

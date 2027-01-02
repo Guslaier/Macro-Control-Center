@@ -55,9 +55,25 @@ contextBridge.exposeInMainWorld('electronAPI', {
 
   // Flows. Every call answers { ok, result } or { ok: false, code, error }.
   flow: Object.fromEntries(
-    ['capture', 'pick-area', 'pick-point', 'test', 'find', 'front', 'cursor', 'at', 'place', 'picture', 'export-pictures', 'import-pictures', 'clean-pictures', 'set-running', 'compare', 'note']
+    ['capture', 'pick-area', 'pick-point', 'pick-sensor', 'test', 'find', 'front', 'to-front', 'cursor', 'at', 'place', 'picture', 'export-pictures', 'import-pictures', 'clean-pictures', 'set-running', 'compare', 'note',
+      'read', 'watch', 'health', 'live', 'live-state', 'live-stop', 'rec-start', 'rec-event', 'rec-stop', 'rec-list', 'rec-get', 'rec-picture', 'rec-keep', 'rec-remove', 'rec-measure', 'rec-sheet', 'make-picture', 'colors']
       .map((name) => [name.replace(/-(.)/g, (_, c) => c.toUpperCase()), (query) => ipcRenderer.invoke(`flow:${name}`, query)])
   ),
+
+  // An AI on this PC that helps, see mcp.cjs
+  mcp: {
+    set: (isOn) => ipcRenderer.invoke('mcp:set', isOn),
+    status: () => ipcRenderer.invoke('mcp:status'),
+    newToken: () => ipcRenderer.invoke('mcp:new-token'),
+    connectClaude: () => ipcRenderer.invoke('mcp:connect-claude'),
+    connectAntigravity: () => ipcRenderer.invoke('mcp:connect-antigravity'),
+    skill: () => ipcRenderer.invoke('mcp:skill'),
+    addSkill: () => ipcRenderer.invoke('mcp:add-skill'),
+    answer: (id, answer) => ipcRenderer.invoke('mcp:answer', id, answer),
+    callForUser: () => ipcRenderer.invoke('mcp:call-for-user'),
+    onStatus: subscribe('mcp:status'),
+    onCall: subscribe('mcp:call')
+  },
 
   // Live state shared between the main window and the HUD
   publish: (message) => ipcRenderer.invoke('bus:publish', message),

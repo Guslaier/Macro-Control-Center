@@ -6,13 +6,15 @@
 //  - before a click on a found picture it checks once more that the picture is still there
 //  - it ends by itself after the flow's time limit
 import { mouseButtonOf, resolveKey } from './keyCatalog.js';
-import { sourceOf, toQuery } from './flowModel.js';
+import { compileFor, isValueCondition, livePlan, loopLeftBy, loopNumbers, sourceOf, toQuery, toSensors } from './flowModel.js';
+import { evaluate, showValue } from './formula.js';
 import { t } from './language.js';
 
 export const BUTTON_CODES = { left: 1, right: 2, middle: 4 };
 const CLICK_TEXTS = { left: 'Click on {0} ({1}, {2})', right: 'Click (right) on {0} ({1}, {2})', middle: 'Click (middle) on {0} ({1}, {2})' };
 
 const POLL_MS = 250;         // between two looks while waiting for a picture
+const LIVE_POLL_MS = 60;     // between two looks at how live control is doing
 const FRONT_POLL_MS = 200;   // between two looks at which window is in front
 const SLICE_MS = 40;         // waiting is cut into pieces this long, so a stop works at once
 const HOVER_MS = 60;         // buttons may change when the mouse arrives
@@ -64,6 +66,14 @@ export class FlowEnd extends Error {
 }
 /** Leaves the rest of the current list of blocks */
 class SkipRest extends Error {}
+/** Leaves a loop, and everything that is inside of it */
+class LeaveLoop extends Error {
+  constructor(loopId, isLate = false) {
+    super('left a loop');
+    this.loopId = loopId;
+    this.isLate = isLate;
+  }
+}
 
 const same = (a, b) => (a || '').toLowerCase() === (b || '').toLowerCase();
 const percent = (v) => `${Math.floor((v || 0) * 100)}%`;
@@ -78,7 +88,11 @@ export class FlowRunner {
     this.released = 0;     // how often keys had to be let go on the way
     this.keys = new Set(); // keys that are held down
     this.button = 0;
+    this.heldAt = new Map(); // mouse buttons that a block holds -> where in the window, as fractions
     this.found = new Map();
+    this.values = new Map(); // name -> number, for formulas
+    this.seenAt = new Map(); // the ones read from the screen -> when they were last there
+    this.deadlines = [];     // loops with a time limit that are running: { id, hasPassed }
     this.state = { mode: 'run', blockId: null, round: 0 };
   }
 
@@ -107,6 +121,7 @@ export class FlowRunner {
       result = { ok: !(err instanceof FlowEnd) ? false : !err.isError, text: err.message };
     }
     this.end ||= new FlowEnd(result.text, !result.ok);
+    this.heldAt.clear();
     try { await this.hands.stop(); } catch (e) {}
     this.log(result.text, result.ok ? 'end' : 'error', null);
     return result;
@@ -152,7 +167,14 @@ export class FlowRunner {
   async isInPlace() {
     const front = await this.see(() => this.eyes.front(this.flow.process));
     if (!front || !same(front.process, this.flow.process) || !(front.w > 0)) return false;
+    // Games let go of everything when another window comes to the front. In the background that does
+    // not stop the flow, so what it holds is pressed once more.
+    const hasChanged = this.window?.isFront !== undefined && this.window.isFront !== front.isFront;
     this.window = front;
+    if (hasChanged && (this.keys.size || this.button)) {
+      for (const code of this.keys) await this.send(code, true);
+      for (const code of [1, 2, 4]) if (this.button & code && ![...this.keys].some((k) => mouseButtonOf(k) === code)) await this.hands.button(code, true);
+    }
     return true;
   }
 
@@ -183,7 +205,60 @@ export class FlowRunner {
     if (since !== null) {
       this.awayMs += this.now() - since;
       for (const code of this.keys) await this.send(code, true);
+      // Buttons that a block holds. Without one the mouse may be anywhere by now.
+      for (const [code, spot] of this.heldAt) {
+        if (spot) {
+          const { x, y } = this.pointInWindow(spot);
+          await this.moveTo(x, y);
+          await this.checkUnder(x, y);
+        }
+        await this.press(code);
+      }
     }
+  }
+
+  /** How long something has taken, without the time paused or away */
+  stopwatch() {
+    const startedAt = this.now();
+    const before = this.awayMs;
+    return () => this.now() - startedAt - (this.awayMs - before);
+  }
+
+  /** Leaves a loop whose time is over. Only asked where nothing is half done. */
+  checkDeadlines() {
+    const late = this.deadlines.find((d) => d.hasPassed());
+    if (late) throw new LeaveLoop(late.id, true);
+  }
+
+  // --- Values ---
+  setValue(name, value) {
+    this.values.set(name, value);
+    this.set({ values: Object.fromEntries(this.values) });
+  }
+
+  /** The result of a formula. Reads what it needs from the screen first. */
+  async work(formula, isHurried = false) {
+    const { ok, error, steps, names } = compileFor(this.flow, formula);
+    if (!ok) throw new FlowEnd(error);
+    const sensors = toSensors(this.flow, names);
+    if (sensors.length) this.take(await this.look({ sensors, isHurried }, 'read'));
+    const value = evaluate(steps, {
+      random: this.random,
+      value: (name) => (name === 'time' ? (this.now() - this.startedAt) / 1000 : name === 'rounds' ? this.state.round : this.values.get(name) ?? 0),
+      about: (what, name) => (what === 'seen' ? Number(this.seenAt.get(name) === this.readAt) : (this.now() - (this.seenAt.get(name) ?? this.startedAt)) / 1000)
+    });
+    return { value, read: sensors.map((s) => `${s.name} = ${s.kind === 'share' || this.seenAt.get(s.name) === this.readAt ? showValue(this.values.get(s.name)) : t('not seen')}`) };
+  }
+
+  /** Something that is not there keeps its last value */
+  take(readings) {
+    this.readAt = this.now();
+    for (const [name, { value, seen }] of Object.entries(readings)) {
+      if (seen) this.seenAt.set(name, this.readAt);
+      if (value !== null && value !== undefined) this.values.set(name, value);
+      else if (!this.values.has(name)) this.values.set(name, 0);
+    }
+    this.set({ values: Object.fromEntries(this.values) });
   }
 
   /** Runs a finder call. Answers null when the window is just not there right now. */
@@ -207,10 +282,10 @@ export class FlowRunner {
     }
   }
 
-  async look(query) {
+  async look(query, how = 'find') {
     for (;;) {
       await this.gate();
-      const result = await this.see(() => this.eyes.find(query));
+      const result = await this.see(() => this.eyes[how]({ process: this.flow.process, ...query }));
       this.check();
       if (result) return result;
       await this.nap(FRONT_POLL_MS);
@@ -222,6 +297,7 @@ export class FlowRunner {
     try {
       for (const block of blocks) {
         await this.gate();
+        this.checkDeadlines();
         this.set({ blockId: block.id });
         await this[`do${block.type}`](block);
       }
@@ -231,40 +307,143 @@ export class FlowRunner {
     }
   }
 
-  async doIF(block) {
+  /** Looks once at everything a check asks for: { met, spot, notes }. Hurried: it will look again soon. */
+  async judge(block, isHurried = false) {
     const query = toQuery(this.flow, block);
-    const startedAt = this.now();
-    const awayBefore = this.awayMs;
+    const seen = query.rules.length ? await this.look(query) : null;
+    const notes = (seen?.scores || []).map((s, i) => t('picture {0}: {1}', i + 1, percent(s)));
+    const results = seen ? [seen.met] : [];
+    for (const c of block.conditions.filter(isValueCondition)) {
+      const { value, read } = await this.work(c.formula, isHurried);
+      results.push(!!value !== c.not);
+      notes.push(...(read.length ? read : [c.formula]));
+    }
+    const met = block.match === 'any' ? results.some(Boolean) : results.every(Boolean);
+    return { met, spot: met && seen?.met ? seen.spot : null, notes: [...new Set(notes)].join(', ') };
+  }
+
+  /** What was found while waiting may still be moving. Looks again a little later. */
+  async settled(block, result, hasWaited) {
+    if (!hasWaited || !this.hands.showsWay || !result.spot) return result;
+    await this.rest(APPEAR_MS);
+    const later = await this.judge(block);
+    return later.met ? later : result;
+  }
+
+  keepSpot(block, { met, spot }) {
+    if (met && spot) this.found.set(block.id, spot);
+    else this.found.delete(block.id);
+  }
+
+  async doIF(block) {
+    const waited = this.stopwatch();
     let result;
     let hasWaited = false;
     for (;;) {
-      result = await this.look(query);
-      const waited = this.now() - startedAt - (this.awayMs - awayBefore);
-      if (result.met || waited >= block.waitMs) break;
+      result = await this.judge(block, block.waitMs > 0);
+      const ms = waited();
+      if (result.met || ms >= block.waitMs) break;
       hasWaited = true;
-      await this.nap(Math.min(POLL_MS, block.waitMs - waited));
+      this.checkDeadlines();
+      await this.nap(Math.min(POLL_MS, block.waitMs - ms));
     }
-    if (result.met && hasWaited && this.hands.showsWay) {
-      await this.rest(APPEAR_MS);
-      const later = await this.look(query);
-      if (later.met) result = later;
-    }
-    const scores = result.scores.map((s, i) => t('picture {0}: {1}', i + 1, percent(s))).join(', ');
-    this.log(result.met ? t('Yes ({0})', scores) : t('No ({0})', scores), result.met ? 'yes' : 'no');
-    if (result.met && result.spot) this.found.set(block.id, result.spot);
-    else this.found.delete(block.id);
+    if (result.met) result = await this.settled(block, result, hasWaited);
+    this.log(result.met ? t('Yes ({0})', result.notes) : t('No ({0})', result.notes), result.met ? 'yes' : 'no');
+    this.keepSpot(block, result);
     await this.runList(result.met ? block.then : block.else);
+  }
+
+  /** Waits for several things. The first one that is there decides how it goes on. */
+  async doSELECT(block) {
+    const waited = this.stopwatch();
+    for (let hasWaited = false; ; hasWaited = true) {
+      for (const [i, choice] of block.cases.entries()) {
+        let result = await this.judge(choice, block.waitMs > 0);
+        if (!result.met) continue;
+        result = await this.settled(choice, result, hasWaited);
+        this.keepSpot(choice, result);
+        this.log(t('Choice {0} came ({1})', i + 1, result.notes), 'yes');
+        await this.runList(choice.then);
+        return;
+      }
+      const ms = waited();
+      if (ms >= block.waitMs) break;
+      this.checkDeadlines();
+      await this.nap(Math.min(POLL_MS, block.waitMs - ms));
+    }
+    this.log(t('None of the {0} choices came', block.cases.length), 'no');
+    await this.runList(block.else);
+  }
+
+  async doSET(block) {
+    const { value } = await this.work(block.formula);
+    this.setValue(block.name, value);
+    this.log(`${block.name} = ${showValue(value)}`, 'value');
+  }
+
+  /** The screen finder does this one: it looks and presses many times a second, see electron/bin/Live.cs */
+  async doLIVE(block) {
+    await this.gate();
+    if (block.rules.some((rule) => mouseButtonOf(resolveKey(rule.key).code))) await this.beforeClick();
+    const plan = livePlan(this.flow, block, this.values);
+    this.log(t('Live control started'));
+    await this.see(() => this.eyes.live({ process: this.flow.process, plan, isDry: this.hands.isDry }));
+    let now;
+    try {
+      for (;;) {
+        await this.nap(LIVE_POLL_MS);
+        this.checkDeadlines();
+        now = await this.see(() => this.eyes.liveState({ isPaused: this.isPaused }));
+        if (!now) throw new FlowEnd(t('Live control ended unexpectedly.'));
+        if (now.values) this.take(now.values);
+        this.set({ mode: this.isPaused ? 'pause' : now.isAway ? 'away' : 'run', fps: Math.round(now.fps) });
+        if (now.error) throw new FlowEnd(now.error);
+        if (now.isOver) break;
+      }
+    } finally {
+      await this.see(() => this.eyes.liveStop()).catch(() => {});
+      this.set({ fps: 0 });
+    }
+    const isInTime = now.why !== 'time';
+    const seconds = showValue(now.ms / 1000);
+    this.log(isInTime ? t('Live control ended after {0} s, {1} looks a second', seconds, Math.round(now.fps)) : t('The time for live control is over ({0} s, {1} looks a second)', seconds, Math.round(now.fps)), isInTime ? 'yes' : 'no');
+    if (!isInTime) await this.runList(block.else);
   }
 
   async doREPEAT(block) {
     const rounds = block.forever ? Infinity : block.count;
-    for (let i = 1; i <= rounds; i++) await this.atLeast(MIN_ROUND_MS, () => this.runList(block.body));
+    const ms = this.stopwatch();
+    const deadline = block.maxMs ? { id: block.id, hasPassed: () => ms() >= block.maxMs } : null;
+    if (deadline) this.deadlines.push(deadline);
+    try {
+      for (let i = 1; i <= rounds; i++) {
+        try {
+          await this.atLeast(MIN_ROUND_MS, () => this.runList(block.body));
+        } catch (err) {
+          if (!(err instanceof LeaveLoop) || err.loopId !== block.id) throw err;
+          const number = loopNumbers(this.flow).get(block.id);
+          this.log(err.isLate ? t('The time of loop {0} is over, in round {1}', number, i) : t('Left loop {0} in round {1}', number, i));
+          return;
+        }
+      }
+    } finally {
+      if (deadline) this.deadlines.splice(this.deadlines.indexOf(deadline), 1);
+    }
+  }
+
+  async doBREAK(block) {
+    const loop = loopLeftBy(this.flow, block);
+    if (loop) throw new LeaveLoop(loop.id);
   }
 
   async doWAIT(block) {
     const ms = Math.max(0, Math.round(block.ms + (this.random() * 2 - 1) * block.jitter));
     this.log(t('Wait {0} ms', ms));
-    await this.rest(ms);
+    const waited = this.stopwatch();
+    while (waited() < ms) {
+      this.checkDeadlines();
+      await this.rest(Math.min(FRONT_POLL_MS, ms - waited()));
+    }
   }
 
   async doSTOP() {
@@ -353,9 +532,22 @@ export class FlowRunner {
   }
 
   async doCLICK(block) {
+    const code = BUTTON_CODES[block.button];
+    if (block.action === 'UP') {
+      this.heldAt.delete(code);
+      await this.letGo(code);
+      this.log(t('Let go of the mouse button'));
+      return;
+    }
     const { x, y, name } = await this.reach(block);
     await this.checkUnder(x, y);
-    const code = BUTTON_CODES[block.button];
+    if (block.action === 'DOWN') {
+      const w = this.window;
+      await this.press(code);
+      this.heldAt.set(code, this.hands.isDry ? null : { x: (x - w.x) / Math.max(1, w.w - 1), y: (y - w.y) / Math.max(1, w.h - 1) });
+      this.log(t('Hold the mouse button on {0} ({1}, {2})', name, x, y));
+      return;
+    }
     for (let i = 0; i < (block.double ? 2 : 1); i++) {
       if (i > 0) await this.nap(DOUBLE_GAP_MS);
       await this.press(code);

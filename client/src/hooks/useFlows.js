@@ -93,6 +93,17 @@ export function useFlows() {
     redo: () => step('future', 'past'),
     canUndo: history.current.past.length > 0,
     canRedo: history.current.future.length > 0,
+    /** Saves a flow without opening it: in place of the one with `id`, or as a new one */
+    put: (saved, id = null) => {
+      const isThere = id && current(id);
+      const flow = isThere ? { ...saved, id } : flowStorage.create(flowsRef.current, saved);
+      if (isThere && id === activeRef.current) {
+        const h = history.current;
+        Object.assign(h, { past: [...h.past.slice(-HISTORY_LIMIT + 1), current(id)], future: [], group: null });
+      }
+      change(isThere ? flowsRef.current.map((f) => (f.id === id ? flow : f)) : [...flowsRef.current, flow]);
+      return flow;
+    },
     create: () => add([flowStorage.create(flowsRef.current)]),
     duplicate: () => add([flowStorage.create(flowsRef.current, { ...current(), name: t('{0} (Copy)', current().name) })]),
     remove: (id) => {

@@ -10,7 +10,7 @@ const EXTRA_PIXELS = 12; // a blinking text cursor alone changes about this many
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 async function ask(name, query) {
-  const answer = await window.electronAPI.flow[name](query);
+  const answer = await window.electronAPI.flow[name]({ ...query, mode: serialManager.mode });
   if (!answer.ok) throw new Error(answer.error);
   return answer.result;
 }

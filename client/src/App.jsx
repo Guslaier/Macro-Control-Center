@@ -11,7 +11,7 @@ import { useFlows } from './hooks/useFlows.js';
 import { useRunSession } from './hooks/useRunSession.js';
 import { serialManager } from './services/serialManager.js';
 import { BACKUP_TYPE, downloadJson, profileStorage } from './services/profileStorage.js';
-import { flowControl } from './services/flowControl.js';
+import { flowControl, modeOf } from './services/flowControl.js';
 import { macroControl } from './services/macroControl.js';
 import { flowStorage } from './services/flowStorage.js';
 import { analyzeFlow } from './services/flowModel.js';
@@ -19,6 +19,8 @@ import { runTarget } from './services/runTarget.js';
 import { shortcutSettings, shortcutFromEvent } from './services/shortcutSettings.js';
 import { focusGuardService } from './services/focusGuardService.js';
 import { isHiddenMode, modeInfo } from './services/inputMode.js';
+import { AiHost } from './components/AiHost';
+import { aiRun } from './services/aiTools.js';
 import { storage } from './services/storage.js';
 import { askConfirm, toast } from './services/uiBus.js';
 import { stepUiScale } from './services/uiScale.js';
@@ -26,6 +28,7 @@ import { analyzeProfile, formatDuration, usesMouse } from './services/macroModel
 import { t, useLanguage } from './services/language.js';
 
 const AUTO_STOP_KEY = 'macro_control_auto_stop_minutes';
+const MODE_START_MS = 2500; // after choosing something with another mode
 const MAX_LOGS = 300;
 const MAX_STATUS_LOGS = 60;
 
@@ -71,13 +74,16 @@ export function App() {
   const session = useRunSession(telemetry);
   const flowStore = useFlows();
   const [flowRun, setFlowRun] = useState({ state: flowControl.state, lines: flowControl.lines });
-  const flowProblems = useMemo(() => analyzeFlow(flowStore.flow, { profiles, mode: connection.mode }), [flowStore.flow, profiles, connection.mode, language]);
+  const flowProblems = useMemo(() => analyzeFlow(flowStore.flow, { profiles, mode: modeOf(flowStore.flow) }), [flowStore.flow, profiles, connection.settingsMode, language]);
 
   // F6 and Start run runFlow if there is one, otherwise targetProfile. The page that is open does not matter.
   const targetProfile = profiles.find((p) => p.id === targetProfileId) || profiles[0];
   const [runFlowId, setRunFlowId] = useState(() => runTarget.load(targetProfile, flowStore.flow));
   const runFlow = (api?.flow && flowStore.flows.find((f) => f.id === runFlowId)) || null;
-  const runFlowProblems = useMemo(() => (runFlow ? analyzeFlow(runFlow, { profiles, mode: connection.mode }) : []), [runFlow, profiles, connection.mode, language]);
+  const runFlowProblems = useMemo(() => (runFlow ? analyzeFlow(runFlow, { profiles, mode: modeOf(runFlow) }) : []), [runFlow, profiles, connection.settingsMode, language]);
+  // A flow can have a mode of its own. It counts while that flow is the chosen one.
+  const wantedMode = runFlow ? runFlow.mode || connection.settingsMode : connection.settingsMode;
+  useEffect(() => { serialManager.useMode(wantedMode); }, [wantedMode]);
   const editorProfile = profiles.find((p) => p.id === editorProfileId) || profiles[0];
 
   // Hotkeys and hardware events fire at any time, so they read the latest values from here
@@ -99,7 +105,8 @@ export function App() {
       // The board is up: make sure it holds the macro that Start runs. Flows and mouse steps are not kept there.
       serialManager.onReady(async () => {
         const { targetProfile: profile, runFlow: chosenFlow } = latest.current;
-        if (chosenFlow || !profile || profile.steps.length === 0 || usesMouse(profile)) return;
+        // A test run of the AI must not change what the board holds
+        if (aiRun.current?.isRunning || chosenFlow || !profile || profile.steps.length === 0 || usesMouse(profile)) return;
         if (serialManager.isActive()) await serialManager.stopAndWait();
         const res = await serialManager.syncProfile(profile);
         if (res.ok) serialManager.addLog('SYSTEM', t('"{0}" is loaded.', profile.name));
@@ -108,7 +115,7 @@ export function App() {
       storage.onError((message) => toast('error', t('Could not save: {0}', t(message))))
     ];
 
-    serialManager.autoConnect();
+    serialManager.switching.then(() => serialManager.autoConnect());
     shortcutSettings.applyToSystem().then((failed) => {
       if (failed.length > 0) {
         const keys = failed.map((name) => shortcutSettings.getShortcuts()[name]).join(', ');
@@ -125,6 +132,7 @@ export function App() {
   // --- Actions ---
   const handleStop = useCallback(() => {
     startRef.current.cancelled = true;
+    aiRun.endPass?.(); // who stops something wants to be asked again
     focusGuardService.clearAutoPause();
     api?.hideOverlay();
     const { isActive, isDry } = flowControl.state;
@@ -195,12 +203,15 @@ export function App() {
       toast('error', t('Stop the running macro first.'));
       return;
     }
-    const [problem] = analyzeFlow(flow, { profiles: macros, mode: serialManager.mode });
+    const [problem] = analyzeFlow(flow, { profiles: macros, mode: modeOf(flow) });
     if (problem) {
       toast('error', problem.text);
       return;
     }
     store.flush();
+    if (!isDry && serialManager.mode !== modeOf(flow)) await serialManager.useMode(flow.mode);
+    if (!isDry) await serialManager.whenReady(MODE_START_MS);
+    if (flowControl.state.isActive) return;
     const result = await flowControl.start(flow, { profiles: macros, isDry });
     const type = !result.ok ? 'error' : result.text === t('Finished.') ? 'success' : 'info';
     toast(type, `"${flow.name}": ${result.text}`);
@@ -544,8 +555,10 @@ export function App() {
 
   const handleModeChange = async (mode) => {
     if (flowControl.state.isActive || macroControl.state.isActive || serialManager.isActive()) handleStop();
-    await serialManager.setMode(mode);
-    toast('success', t('Now in use: {0}.', t(modeInfo(mode).name)));
+    serialManager.setSettingsMode(mode);
+    await serialManager.useMode(latest.current.runFlow?.mode || mode);
+    if (serialManager.mode === mode) toast('success', t('Now in use: {0}.', t(modeInfo(mode).name)));
+    else toast('info', t('Saved. The flow "{0}" keeps its own mode: {1}.', latest.current.runFlow.name, t(modeInfo(serialManager.mode).name)));
   };
 
   return (
@@ -590,7 +603,7 @@ export function App() {
             targetProfileId={runFlow ? null : targetProfile.id}
             telemetry={telemetry}
             limits={connection.limits}
-            mode={connection.mode}
+            mode={connection.settingsMode}
             profiles={profiles}
             onDirtyChange={handleDirtyChange}
             onSaveProfile={handleSaveProfile}
@@ -631,6 +644,7 @@ export function App() {
             onConnectHardware={handleConnectHardware}
             onDisconnect={() => serialManager.disconnect()}
             onModeChange={handleModeChange}
+            runFlow={runFlow}
             onExportAll={handleExportAll}
             onImport={handleImport}
           />
@@ -661,6 +675,7 @@ export function App() {
           onStop={handleStop}
         />
       )}
+      {api?.flow && <AiHost store={flowStore} profiles={profiles} onProfilesChange={() => setProfiles(profileStorage.getProfiles())} isBusy={() => startRef.current.busy || flowControl.state.isActive || isActiveState(latest.current.telemetry.state)} wantedMode={wantedMode} />}
       <UiHost />
     </div>
   );

@@ -3,6 +3,7 @@ import { Pause, Play, Square } from 'lucide-react';
 import { formatClock } from '../services/macroModel.js';
 import { shortcutSettings } from '../services/shortcutSettings.js';
 import { Hint } from './ui';
+import { RunMode } from './FlowRunBar';
 import { t } from '../services/language.js';
 
 function describe({ telemetry, connection, session, isGuardPaused, stepCount }) {
@@ -33,6 +34,7 @@ export function RunBar({ profile, telemetry, connection, session, isGuardPaused,
         <div className="run-name"><span className="run-kind">{t('Macro')}</span><strong id="run-macro-name" className="ellipsis">{profile.name}</strong></div>
         <span id="run-state" className="run-state num" role="status"><i className="state-dot" /> <span className="ellipsis">{text}</span></span>
       </div>
+      <RunMode mode={connection.mode} />
       {!isRunning && !isPaused && (
         <button id="btn-global-start" type="button" className="btn run" onClick={onStart}>
           <Play size={14} fill="currentColor" /> {t('Start')} <Hint>{keys.toggleRun}</Hint>

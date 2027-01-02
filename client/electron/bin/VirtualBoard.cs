@@ -299,6 +299,7 @@ class WindowHands : Hands {
     int buttons;
     long lastDownAt;
     Point lastDown;
+    int lastButton;
     readonly List<Key> modifiers = new List<Key>();
 
     public override void Aim(Dictionary<string, object> to) {
@@ -376,10 +377,11 @@ class WindowHands : Hands {
             Check();
             IntPtr h = ChildAt(at);
             long now = DateTime.UtcNow.Ticks / TimeSpan.TicksPerMillisecond; // TickCount turns negative after 25 days
-            bool isDouble = h == clickedIn && now - lastDownAt < GetDoubleClickTime() && Math.Abs(at.X - lastDown.X) < 4 && Math.Abs(at.Y - lastDown.Y) < 4
+            bool isDouble = h == clickedIn && button == lastButton && now - lastDownAt < GetDoubleClickTime() && Math.Abs(at.X - lastDown.X) < 4 && Math.Abs(at.Y - lastDown.Y) < 4
                 && (GetClassLongPtr(h, -26).ToInt64() & 8) != 0;
             lastDownAt = isDouble ? 0 : now;
             lastDown = at;
+            lastButton = button;
             pressedIn = clickedIn = h;
             buttons |= button;
             POINT c = InClient(h, at);

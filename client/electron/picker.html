@@ -21,6 +21,16 @@
   .frame.good b { background: #56c990; color: #0c2117; }
   .frame.bad b { background: #f57f79; color: #2c0906; }
   .frame.choice b { background: #efb955; color: #2a1c02; }
+  .frame.source { border-color: #cf9dff; }
+  .frame.source b { background: #cf9dff; color: #1d0c2e; }
+  .frame.tie { border-color: #efb955; }
+  .frame.tie b { background: #efb955; color: #2a1c02; }
+  body.colors #shade { cursor: crosshair; background: none; }
+  #colors { display: flex; align-items: center; gap: 5px; }
+  #colors i { width: 20px; height: 20px; border: 1px solid #fff; border-radius: 4px; cursor: pointer; }
+  #value { min-width: 86px; padding: 3px 9px; border-radius: 5px; background: #10192e; font-variant-numeric: tabular-nums; font-weight: 600; text-align: center; }
+  label { display: flex; align-items: center; gap: 6px; white-space: nowrap; }
+  input[type='range'] { width: 110px; accent-color: #8fb3ff; }
   #bar { position: fixed; left: 50%; top: 12px; translate: -50% 0; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px 12px; max-width: calc(100vw - 16px); padding: 10px 14px; border: 1px solid #4a5365; border-radius: 9px; background: #222731; box-shadow: 0 10px 28px rgb(0 0 0 / 0.5); }
   #bar.bottom { top: auto; bottom: 12px; }
   #text { max-width: 460px; }
@@ -39,6 +49,10 @@
 <div id="frames"></div>
 <div id="bar" role="status">
   <span id="text"></span>
+  <span id="colors" hidden></span>
+  <label id="tolerance" hidden><span>Difference</span> <input type="range" min="2" max="160"></label>
+  <span id="value" hidden></span>
+  <button id="tie" type="button" hidden>Tie to a panel</button>
   <button id="move" type="button" title="Move this bar out of the way" aria-label="Move this bar out of the way">↕</button>
   <button id="again" type="button" hidden>Start over</button>
   <button id="cancel" type="button">Cancel</button>
@@ -75,27 +89,182 @@
   const HINTS = {
     capture: 'Drag a frame around the thing to look for, such as a button or an icon.',
     area: 'Drag a frame around the part to search in.',
-    point: 'Click the spot.'
+    point: 'Click the spot.',
+    tie: 'Drag a frame around something in the panel that never changes, such as its title or a corner.',
+    barArea: 'Drag a frame around the whole bar, from empty to full, without its border.',
+    spotArea: 'Drag a frame around the whole way that the thing can move.',
+    shareArea: 'Drag a frame around the part to look at.',
+    look: 'Drag a frame around the thing to look for, such as a button or an icon.',
+    pictureArea: 'Now drag a frame around the whole way that it can move.',
+    from: 'Drag a frame around the place where the thing is shown large.',
+    copyArea: 'Now drag a frame around the whole way that it can move.',
+    colors: 'Click its color, in several places if it has more than one. Click a color here to remove it.'
   };
 
   function showKept() {
     $('frames').replaceChildren();
     kept.forEach((r, i) => addFrame(r, 'good clear', view.mode === 'capture' ? t('Picture {0}', i + 1) : t('Search here')));
+    if (tie) addFrame(tie, 'tie', t('Tied to this'));
     $('again').hidden = $('use').hidden = kept.length === 0;
+    $('tie').hidden = view.mode !== 'area' || kept.length === 0;
+    $('tie').textContent = tie ? t('Not tied any more') : t('Tie to a panel');
     if (kept.length === 0) say(t(HINTS[view.mode]));
     else if (view.mode === 'capture' && kept.length < view.max) say(t('Safer: drag a second picture near it. Then it only acts when both are there.'));
     else say(t('Ready.'));
   }
 
+  // --- Values: a few steps, then the value that is read right now ---
+  const STEPS = { bar: ['area', 'colors'], spot: ['area', 'colors'], share: ['area', 'colors'], picture: ['look', 'area'], copy: ['from', 'area'] };
+  let sensor = null;      // what is set up so far
+  let step = null;        // what the next frame is for
+  let tie = null;         // the picture that the parts are tied to: { id, dpi, x, y, w, h }
+  let places = {};        // area and from in pixels of the window
+  let pixels = null;
+  let asked = 0;
+  const hasColors = () => STEPS[sensor.kind].includes('colors');
+  const size = () => ({ w: image.naturalWidth, h: image.naturalHeight });
+  const asPart = (r) => (tie
+    ? { x: r.x - tie.x, y: r.y - tie.y, w: r.w, h: r.h, on: { id: tie.id, dpi: tie.dpi, w: tie.w, h: tie.h, winW: size().w, winH: size().h } }
+    : { x: r.x / size().w, y: r.y / size().h, w: r.w / size().w, h: r.h / size().h });
+  // Parts that were set up in a window of another size come back at their place in this one
+  const updateParts = () => { for (const name of ['area', 'from']) if (places[name]) sensor[name] = asPart(places[name]); };
+
+  async function readNow() {
+    const number = ++asked;
+    const isReady = sensor.area && (sensor.kind !== 'copy' || sensor.from) && (sensor.kind !== 'picture' || sensor.looks.length) && (!hasColors() || sensor.colors.length);
+    $('value').hidden = !isReady;
+    if (!isReady) return null;
+    const v = await picker.send('read', sensor);
+    if (number !== asked) return null;
+    $('value').textContent = !v || v.error || (!v.seen && v.value === null) ? t('not seen') : `${v.seen ? '' : '('}${Math.round(v.value * 10) / 10}${v.seen ? '' : ')'}`;
+    if (v?.error) say(v.error, 'error');
+    return v;
+  }
+
+  async function showSensor() {
+    document.body.className = step === 'colors' ? 'colors' : step ? 'drag' : 'test';
+    $('colors').hidden = $('tolerance').hidden = !hasColors() || !sensor.area;
+    $('tolerance').querySelector('input').value = sensor.tolerance;
+    $('colors').replaceChildren(...sensor.colors.map((c, i) => {
+      const el = document.createElement('i');
+      el.style.background = `rgb(${c.join(' ')})`;
+      el.title = t('Remove this color');
+      el.onclick = () => { sensor.colors = sensor.colors.filter((_, n) => n !== i); showSensor(); };
+      return el;
+    }));
+    const isDone = step === null || (step === 'colors' && sensor.colors.length > 0);
+    $('again').hidden = !places.area && !places.from && !sensor.looks.length;
+    $('use').hidden = $('tie').hidden = !isDone;
+    $('tie').textContent = tie ? t('Not tied any more') : t('Tie to a panel');
+    say(isDone && step !== 'colors' ? t('Ready. If the panel can move or change its size, tie this to it.') : t(HINTS[step === 'area' ? `${sensor.kind}Area` : step]));
+    const v = await readNow();
+    if (v === null && asked && $('value').hidden === false) return;
+    $('frames').replaceChildren();
+    if (tie) addFrame(tie, 'tie', t('Tied to this'));
+    if (places.from) addFrame(places.from, 'source', t('Taken from here'));
+    if (places.area) addFrame(places.area, 'good', t('Read here'));
+    if (v?.hit && v.seen) addFrame(v.hit, '', '');
+  }
+
+  function nextStep() {
+    const steps = STEPS[sensor.kind];
+    step = steps.find((s) => (s === 'colors' ? true : s === 'look' ? !sensor.looks.length : !places[s])) || null;
+  }
+
+  async function startSensor() {
+    sensor = { ...view.sensor };
+    const real = (p) => p && !p.on && { x: Math.round(p.x * size().w), y: Math.round(p.y * size().h), w: Math.round(p.w * size().w), h: Math.round(p.h * size().h) };
+    places = { area: real(sensor.area), from: real(sensor.from) };
+    if (sensor.area?.on || sensor.from?.on) {
+      // Where is the panel now? If it is not there, this starts over.
+      const v = await picker.send('read', sensor);
+      if (v?.area) {
+        const k = v.area.w / sensor.area.w;
+        const on = sensor.area.on;
+        tie = { id: on.id, dpi: on.dpi, x: Math.round(v.area.x - sensor.area.x * k), y: Math.round(v.area.y - sensor.area.y * k), w: Math.round(on.w * k), h: Math.round(on.h * k) };
+        places.area = v.area;
+        if (sensor.from?.on) places.from = { x: Math.round(tie.x + sensor.from.x * k), y: Math.round(tie.y + sensor.from.y * k), w: Math.round(sensor.from.w * k), h: Math.round(sensor.from.h * k) };
+        if (Math.abs(k - 1) > 0.02) tie = await retie(tie); // at today's size
+        updateParts();
+      } else {
+        sensor.area = sensor.from = null;
+      }
+    }
+    nextStep();
+    showSensor();
+  }
+  const retie = async (r) => {
+    const picture = await picker.send('crop', r);
+    return picture && !picture.error ? picture : null;
+  };
+
+  $('tolerance').querySelector('input').oninput = (e) => { sensor.tolerance = Number(e.target.value); showSensor(); };
+  $('tie').onclick = async () => {
+    if (tie) {
+      tie = null;
+      updateParts();
+      nextStep();
+      showSensor();
+      if (view.mode === 'area') showKept();
+      return;
+    }
+    step = 'tie';
+    $('use').hidden = $('tie').hidden = true;
+    document.body.className = 'drag';
+    say(t(HINTS.tie));
+  };
+
+  function pickColor(e) {
+    if (!pixels) {
+      const canvas = document.createElement('canvas');
+      Object.assign(canvas, { width: size().w, height: size().h });
+      pixels = canvas.getContext('2d', { willReadFrequently: true });
+      pixels.drawImage(image, 0, 0);
+    }
+    const { data } = pixels.getImageData(Math.max(0, Math.round(toReal(e.clientX)) - 1), Math.max(0, Math.round(toReal(e.clientY)) - 1), 3, 3);
+    const middle = (c) => [0, 1, 2, 3, 4, 5, 6, 7, 8].map((i) => data[i * 4 + c]).sort((a, b) => a - b)[4];
+    const color = [0, 1, 2].map(middle);
+    if (sensor.colors.length < 8) sensor.colors = [...sensor.colors, color];
+    showSensor();
+  }
+
+  async function takeFrame(rect) {
+    if (step === 'tie' || step === 'look') {
+      isWorking = true;
+      const picture = await picker.send('crop', rect);
+      isWorking = false;
+      if (!picture || picture.error) return say(picture?.error || t('That did not work. Try again.'), 'error');
+      if (step === 'look') sensor.looks = [{ id: picture.id, dpi: picture.dpi, w: picture.w, h: picture.h }];
+      else tie = picture;
+    } else places[step] = rect;
+    if (view.mode === 'area') {
+      step = null;
+      return showKept();
+    }
+    updateParts();
+    nextStep();
+    return showSensor();
+  }
+
   const close = (answer) => picker.send('close', answer);
   $('cancel').onclick = () => close(null);
-  $('again').onclick = () => { kept = []; showKept(); };
+  $('again').onclick = () => {
+    tie = null;
+    if (view.mode === 'sensor') {
+      places = {};
+      Object.assign(sensor, { area: null, from: null, looks: [], colors: [] });
+      nextStep();
+      showSensor();
+      return;
+    }
+    kept = [];
+    showKept();
+  };
   $('move').onclick = () => $('bar').classList.toggle('bottom');
   $('use').onclick = () => {
-    if (view.mode === 'area') {
-      const [r] = kept;
-      close({ x: r.x / image.naturalWidth, y: r.y / image.naturalHeight, w: r.w / image.naturalWidth, h: r.h / image.naturalHeight });
-    } else {
+    if (view.mode === 'sensor') close({ area: sensor.area, from: sensor.from, looks: sensor.looks, colors: sensor.colors, tolerance: sensor.tolerance });
+    else if (view.mode === 'area') close(asPart(kept[0]));
+    else {
       close(kept);
     }
   };
@@ -117,6 +286,16 @@
       return;
     }
     if (view.mode === 'test') return;
+    if (view.mode === 'sensor' && step !== 'tie' && step !== 'look' && step !== 'area' && step !== 'from') {
+      if (step === 'colors') pickColor(e);
+      return;
+    }
+    if (view.mode === 'sensor' || step === 'tie') {
+      drag = { x: e.clientX, y: e.clientY, el: addFrame({ x: 0, y: 0, w: 0, h: 0 }, 'clear') };
+      $('shade').setPointerCapture(e.pointerId);
+      $('bar').classList.toggle('bottom', e.clientY < innerHeight / 2);
+      return;
+    }
     if (view.mode === 'area' || kept.length >= view.max) kept = view.mode === 'area' ? [] : kept.slice(0, -1);
     showKept();
     drag = { x: e.clientX, y: e.clientY, el: addFrame({ x: 0, y: 0, w: 0, h: 0 }, 'clear') };
@@ -134,7 +313,9 @@
     const rect = dragRect(e);
     drag.el.remove();
     drag = null;
-    if (rect.w < 8 || rect.h < 8) return say(t('That is too small. Drag a larger frame.'), 'error');
+    const isThin = view.mode === 'sensor' && step === 'area' && Math.max(rect.w, rect.h) >= 8 && Math.min(rect.w, rect.h) >= 2; // bars can be
+    if (!isThin && (rect.w < 8 || rect.h < 8)) return say(t('That is too small. Drag a larger frame.'), 'error');
+    if (view.mode === 'sensor' || step === 'tie') return takeFrame(rect);
     if (view.mode === 'area') {
       kept = [rect];
       return showKept();
@@ -190,10 +371,13 @@
       if (button.title) button.title = button.ariaLabel = t(button.title);
       else button.textContent = t(button.textContent);
     }
+    const label = $('tolerance').querySelector('span');
+    label.textContent = t(label.textContent);
     document.body.className = view.mode === 'point' ? 'point' : view.mode === 'test' ? 'test' : 'drag';
     image.src = view.image;
     await image.decode().catch(() => {});
-    if (view.mode !== 'test') showKept();
+    if (view.mode === 'sensor') startSensor();
+    else if (view.mode !== 'test') showKept();
     await picker.send('shown');
     if (view.mode === 'test') runTest();
   });

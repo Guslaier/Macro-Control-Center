@@ -1,5 +1,5 @@
 import { storage } from './storage.js';
-import { INPUT_MODE_KEY, WINDOW_TARGET_KEY, modeInfo, portOfMode } from './inputMode.js';
+import { ACTIVE_MODE_KEY, INPUT_MODE_KEY, WINDOW_TARGET_KEY, modeInfo, portOfMode } from './inputMode.js';
 import { DEFAULT_LIMITS, analyzeProfile, buildSyncPacket, usesMouse } from './macroModel.js';
 import { t } from './language.js';
 
@@ -55,7 +55,10 @@ export class SerialManager {
     this.isConnected = false;
     this.isReady = false; // true once the board has said something
     this.targetPort = storage.getItem(SAVED_PORT_KEY) || '';
-    this.mode = modeInfo(storage.getItem(INPUT_MODE_KEY)).id;
+    this.settingsMode = modeInfo(storage.getItem(INPUT_MODE_KEY)).id;
+    // The one in use. A flow can have its own.
+    this.mode = passive ? modeInfo(storage.getItem(ACTIVE_MODE_KEY) || this.settingsMode).id : this.settingsMode;
+    this.switching = Promise.resolve();
     this.windowTarget = storage.getItem(WINDOW_TARGET_KEY) || ''; // for macros in the background
     this.limits = { ...DEFAULT_LIMITS };
     this.telemetry = { ...OFFLINE_TELEMETRY };
@@ -89,7 +92,7 @@ export class SerialManager {
       api.onSerialData((line) => this.handleIncomingLine(line));
       api.onSerialStatus((status) => this.handleStatus(status));
       if (passive) {
-        storage.onChange(INPUT_MODE_KEY, (mode) => {
+        storage.onChange(ACTIVE_MODE_KEY, (mode) => {
           this.mode = modeInfo(mode).id;
           this.notifyConnection();
         });
@@ -129,6 +132,7 @@ export class SerialManager {
       isReconnecting: !!this.reconnectTimer,
       port: this.targetPort,
       mode: this.mode,
+      settingsMode: this.settingsMode,
       windowTarget: this.windowTarget,
       limits: this.limits
     };
@@ -170,17 +174,38 @@ export class SerialManager {
     this.notifyConnection();
   }
 
-  /** Someone else presses the keys from now on. Stops whatever runs. */
-  async setMode(mode) {
-    if (mode === this.mode || !native()) return;
+  /** The mode of Settings, for macros and for flows without their own. `useMode` makes it count. */
+  setSettingsMode(mode) {
+    this.settingsMode = mode;
+    storage.setItem(INPUT_MODE_KEY, mode);
+    this.notifyConnection();
+  }
+
+  /** Someone else presses the keys from now on. Stops whatever runs. Without a mode: the one of Settings. */
+  useMode(mode) {
+    this.switching = this.switching.then(() => this.switchTo(modeInfo(mode || this.settingsMode).id)).catch((err) => console.error('[Mode]', err));
+    return this.switching;
+  }
+
+  async switchTo(mode) {
+    if (!native()) return;
+    if (storage.getItem(ACTIVE_MODE_KEY) !== mode) storage.setItem(ACTIVE_MODE_KEY, mode);
+    if (mode === this.mode) return;
     if (this.isActive()) await this.stopAndWait();
     this.wantConnection = false;
     this.stopReconnect();
     await native().disconnectSerial();
     this.mode = mode;
-    storage.setItem(INPUT_MODE_KEY, mode);
     this.notifyConnection();
     await this.autoConnect();
+  }
+
+  /** After a change of mode it takes a moment until there is an answer. False when there is none. */
+  async whenReady(ms) {
+    await this.switching;
+    const deadline = Date.now() + ms;
+    while (!(this.isReady && (this.isBoard || this.limits.fw)) && Date.now() < deadline) await new Promise((r) => setTimeout(r, 30));
+    return this.isReady;
   }
 
   setWindowTarget(process) {

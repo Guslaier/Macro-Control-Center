@@ -68,6 +68,34 @@ static class Win {
 
     public static IntPtr Front { get { return GetForegroundWindow(); } }
 
+    [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
+    [DllImport("user32.dll")] static extern bool BringWindowToTop(IntPtr h);
+    [DllImport("user32.dll")] static extern bool AttachThreadInput(uint from, uint to, bool isOn);
+    [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
+
+    /// <summary>
+    /// Brings a program to the front, right after the user has pressed a button in this app. Windows lets only the
+    /// program in front do that, so for this moment this thread shares the input of the app.
+    /// </summary>
+    public static bool ToFront(string process) {
+        IntPtr h = Find(process);
+        if (IsIconic(h)) ShowWindow(h, 9);
+        for (int i = 0; i < 4; i++) {
+            IntPtr front = GetForegroundWindow();
+            if (front == h) return true;
+            uint pid, other = front == IntPtr.Zero ? 0 : GetWindowThreadProcessId(front, out pid), mine = GetCurrentThreadId();
+            bool isShared = other != 0 && other != mine && AttachThreadInput(mine, other, true);
+            try {
+                BringWindowToTop(h);
+                SetForegroundWindow(h);
+            } finally {
+                if (isShared) AttachThreadInput(mine, other, false);
+            }
+            for (int j = 0; j < 6 && GetForegroundWindow() != h; j++) System.Threading.Thread.Sleep(25);
+        }
+        return GetForegroundWindow() == h;
+    }
+
     public static bool Is(string a, string b) { return string.Equals(a, b, StringComparison.OrdinalIgnoreCase); }
 
     /// <summary>The part of the window that can be seen</summary>
@@ -166,6 +194,23 @@ static class Win {
             }
             return b;
         }
+    }
+
+    /// <summary>With the invisible border that PrintWindow draws too</summary>
+    public static Rectangle Outer(IntPtr h) {
+        RECT r;
+        if (!GetWindowRect(h, out r)) throw new Fail("NO_WINDOW");
+        return Rectangle.FromLTRB(r.L, r.T, r.R, r.B);
+    }
+
+    /// <summary>True when the window is in front, all of it is on a screen, and nothing lies over it</summary>
+    public static bool IsUncovered(IntPtr h, Rectangle r) {
+        if (GetForegroundWindow() != h) return false;
+        Rectangle all = new Rectangle(GetSystemMetrics(76), GetSystemMetrics(77), GetSystemMetrics(78), GetSystemMetrics(79));
+        if (!all.Contains(r)) return false;
+        for (int y = 1; y < 12; y++) for (int x = 1; x < 12; x++)
+            if (GetAncestor(WindowFromPoint(new POINT { X = r.X + r.Width * x / 12, Y = r.Y + r.Height * y / 12 }), 2) != h) return false;
+        return true;
     }
 
     public static Point Cursor() { POINT p; GetCursorPos(out p); return new Point(p.X, p.Y); }

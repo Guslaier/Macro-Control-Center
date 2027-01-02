@@ -10,6 +10,10 @@ const { createFinder, COMPETITIVE_GAMES } = require('./finder.cjs');
 const { VirtualLink, isVirtual } = require('./virtual.cjs');
 const { useLanguageOf } = require('./language.cjs');
 const { createMuMu } = require('./mumu.cjs');
+const { createMcp } = require('./mcp.cjs');
+const { connectClaude } = require('./claude.cjs');
+const { connectAntigravity } = require('./antigravity.cjs');
+const { addSkill, SKILL } = require('./skill.cjs');
 
 const APP_NAME = 'Macro Control Center';
 const DEV_URL = 'http://127.0.0.1:5189';
@@ -108,6 +112,7 @@ async function connectLink(port) {
 
 // Straight to whoever presses the keys, without waiting for the UI
 function stopNow() {
+  finder?.stopLive();
   serial.stopNow();
   virtual.stopNow();
 }
@@ -607,6 +612,36 @@ ipcMain.handle('store:set', (event, key, value) => {
   }
   return { success: true };
 });
+// --- An AI that helps: its requests are answered by the main window ---
+let mcp = null;
+let nextCall = 1;
+const calls = new Map();
+const callPage = (name, args) => new Promise((resolve, reject) => {
+  if (!isAlive(mainWindow)) return reject(new Error('The app is closing.'));
+  const id = nextCall++;
+  calls.set(id, resolve);
+  return sendTo(mainWindow, 'mcp:call', { id, name, args });
+});
+ipcMain.handle('mcp:set', (event, isOn) => mcp.set(!!isOn));
+ipcMain.handle('mcp:status', () => mcp.status());
+ipcMain.handle('mcp:new-token', () => mcp.newToken());
+ipcMain.handle('mcp:connect-claude', () => connectClaude(mcp.status()));
+ipcMain.handle('mcp:connect-antigravity', () => connectAntigravity(mcp.status()));
+ipcMain.handle('mcp:skill', () => SKILL);
+ipcMain.handle('mcp:add-skill', () => addSkill());
+ipcMain.handle('mcp:answer', (event, id, answer) => {
+  calls.get(id)?.(answer);
+  calls.delete(id);
+});
+// A question came up. The window comes forward without taking the keyboard from another program.
+ipcMain.handle('mcp:call-for-user', () => {
+  if (!isAlive(mainWindow)) return;
+  if (mainWindow.isMinimized()) mainWindow.restore();
+  mainWindow.showInactive();
+  mainWindow.moveTop();
+  mainWindow.flashFrame(true);
+});
+
 // Short-lived state shared between the two windows, never written to disk
 ipcMain.handle('bus:publish', (event, message) => {
   for (const win of [mainWindow, overlayWindow]) {
@@ -625,23 +660,29 @@ if (isFirstInstance) {
     store = createStore(path.join(app.getPath('userData'), 'macro-data.json'));
     finder = createFinder({
       imagesDir: path.join(app.getPath('userData'), 'images'),
+      recordingsDir: path.join(app.getPath('userData'), 'recordings'),
       isOwnProcess,
       hideOverlayFromCapture,
+      // Number 0 is for commands whose answer nobody waits for
+      press: (verb, code) => { link.send(`DO:0 ${verb} ${code}\n`); },
       // Where flows look: at the screen, into one window from behind, or into MuMu
-      getSource: () => {
-        const mode = store.get(INPUT_MODE_KEY);
+      getSource: (chosen) => {
+        const mode = chosen || store.get(INPUT_MODE_KEY);
         return mode === 'mumu' ? mumu.source() : mode === 'window' ? { via: 'window' } : {};
       },
+      stepBack: () => { if (isAlive(mainWindow)) mainWindow.minimize(); },
       returnToApp: () => {
         if (!isAlive(mainWindow)) return;
         mainWindow.show();
         mainWindow.focus();
       }
     });
+    mcp = createMcp({ store, version: require('../package.json').version, callPage, onChange: (status) => sendTo(mainWindow, 'mcp:status', status) });
     createWindow();
     createOverlayWindow();
     applyShortcuts(true);
     startFocusMonitor();
+    mcp.start();
   });
 }
 
@@ -653,6 +694,7 @@ app.on('will-quit', (event) => {
   isQuitting = true;
   event.preventDefault();
   globalShortcut.unregisterAll();
+  mcp?.close();
   stopFocusMonitor();
   finder?.close();
   const giveUp = new Promise((resolve) => setTimeout(resolve, 2500));
