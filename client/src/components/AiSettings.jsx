@@ -20,8 +20,42 @@ export function useAiStatus() {
   return status;
 }
 
+/** Whether the skill in the user's folders is from an older version, and the button that brings it up to date */
+function useSkill() {
+  const [state, setState] = useState({ isThere: false, isOld: false });
+  const look = async () => setState((await api()?.skillState?.()) || { isThere: false, isOld: false });
+  useEffect(() => { look(); }, []);
+  const add = async () => {
+    const { success, error } = await api().addSkill();
+    toast(success ? 'success' : 'error', success ? t('Added. Start a new chat in the AI program, then it knows how to play.') : error);
+    await look();
+    window.dispatchEvent(new Event('skill-added'));
+  };
+  return { ...state, add, look };
+}
+
+/** Shown once after an update of the app, on every page. Nothing is written before the user presses the button. */
+export function SkillNotice() {
+  const { isOld, add, look } = useSkill();
+  const [isHidden, setIsHidden] = useState(false);
+  useEffect(() => {
+    window.addEventListener('skill-added', look);
+    return () => window.removeEventListener('skill-added', look);
+  }, []);
+  if (!isOld || isHidden) return null;
+  return (
+    <div id="skill-notice" className="notice skill-notice" role="status">
+      <GraduationCap size={14} />
+      <span>{t('The skill of your AI programs is from an older version of this app, so they do not know what is new.')}</span>
+      <button id="btn-update-skill" type="button" className="btn primary" onClick={add}>{t('Update the skill')}</button>
+      <button id="btn-skill-later" type="button" className="btn quiet" onClick={() => setIsHidden(true)}>{t('Later')}</button>
+    </div>
+  );
+}
+
 export function AiSettings({ Row }) {
   const status = useAiStatus();
+  const skill = useSkill();
   const [target, setTarget] = useState(() => aiWindow.get());
   const [connecting, setConnecting] = useState(''); // the program
   if (!status) return null;
@@ -59,10 +93,6 @@ export function AiSettings({ Row }) {
   };
   const connectClaude = () => connect('claude', api().connectClaude, t('Connected. Start a new chat in Claude Code, then it can see this app.'));
   const connectAntigravity = () => connect('antigravity', api().connectAntigravity, t('Connected. Restart Antigravity and start a new chat, then it can see this app.'));
-  const addSkill = async () => {
-    const { success, error } = await api().addSkill();
-    toast(success ? 'success' : 'error', success ? t('Added. Start a new chat in the AI program, then it knows how to play.') : error);
-  };
   const saveSkill = async () => {
     const url = URL.createObjectURL(new Blob([await api().skill()], { type: 'text/markdown' }));
     Object.assign(document.createElement('a'), { href: url, download: 'SKILL.md' }).click();
@@ -104,8 +134,9 @@ export function AiSettings({ Row }) {
             <button id="btn-copy-claude" type="button" className="btn" onClick={() => copy(claudeCommand, t('Copied. Run it once in a terminal.'))}><Copy size={13} /> {t('Claude Code command')}</button>
             <button id="btn-copy-codex" type="button" className="btn" onClick={() => copy(codexLines, t('Copied. Paste it into config.toml.'))}><Copy size={13} /> Codex</button>
           </Row>
-          <Row title={t('Teach it to play')} help={t('A skill: how to play with this app, step by step. Codex, Claude Code, Antigravity and others find it by themselves in your user folder. For any other program save the file and add it there. Add it again after an update.')}>
-            <button id="btn-add-skill" type="button" className="btn" onClick={addSkill}><GraduationCap size={13} /> {t('Add the skill')}</button>
+          <Row title={t('Teach it to play')} help={t('A skill: how to play with this app, step by step. Codex, Claude Code, Antigravity and others find it by themselves in your user folder. For any other program save the file and add it there.')}>
+            {skill.isThere && <span id="skill-state" className={`badge ${skill.isOld ? 'warn' : 'good'}`}>{skill.isOld ? t('Older than the app') : t('Up to date')}</span>}
+            <button id="btn-add-skill" type="button" className={`btn ${skill.isOld ? 'primary' : ''}`} onClick={skill.add}><GraduationCap size={13} /> {skill.isOld ? t('Update the skill') : t('Add the skill')}</button>
             <button id="btn-save-skill" type="button" className="btn" onClick={saveSkill}><Download size={13} /> {t('Save as a file')}</button>
           </Row>
           <Row title={t('Last used')}>

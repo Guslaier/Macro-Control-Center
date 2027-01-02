@@ -40,7 +40,7 @@ const failure = (code, detail) => Object.assign(new Error(t(MESSAGES[code] || de
 /**
  * `getSource(mode)` says where to look, `press(verb, code)` passes on the keys of live control.
  */
-function createFinder({ imagesDir, recordingsDir, isOwnProcess, hideOverlayFromCapture, returnToApp, stepBack, getSource, press }) {
+function createFinder({ imagesDir, recordingsDir, isOwnProcess, hideOverlayFromCapture, returnToApp, stepBack, getSource, press, onRunning = () => {} }) {
   let child = null;
   let nextId = 1;
   let isClosed = false;
@@ -270,6 +270,7 @@ function createFinder({ imagesDir, recordingsDir, isOwnProcess, hideOverlayFromC
           made.push(picture.id);
           return picture;
         }
+        if (type === 'learn') return ask('learn', { frozen: true, sensors: toSensors([data.sensor]), says: String(data.says || '') });
         if (type !== 'read') return null;
         const query = { frozen: true, sensors: toSensors([{ ...data, name: 'value' }]) };
         // A live picture finds out its size during the first looks
@@ -323,6 +324,14 @@ function createFinder({ imagesDir, recordingsDir, isOwnProcess, hideOverlayFromC
     read: async ({ process, mode, sensors, isHurried = false }) => ask('read', { ...(await lookAt(process, mode)), sensors: toSensors(sensors), isHurried }),
     /** A small picture of the window and what is read from it */
     watch: async ({ process, mode, sensors, width, region, isHurried = false }) => ask('watch', { ...(await lookAt(process, mode)), sensors: toSensors(sensors), width, region, isHurried }),
+    /**
+     * What is written at a value of the kind "number" right now, or was in a recorded picture. Answers
+     * { count, signs: [{ text, shape }], wrong: [{ text, was, shape }], alike }, or with an image { learned, image }.
+     */
+    learn: async ({ process, mode, sensor, says, recording, ms, withImage }) => ask('learn', {
+      ...(recording ? { file: recordings.pictureFile(recording, ms), dpi: recordings.get(recording).meta.dpi || 96 } : await lookAt(process, mode)),
+      sensors: toSensors([sensor]), says: String(says || ''), withImage: !!withImage
+    }),
     health: async ({ process, mode, ms }) => ask('health', { ...(await lookAt(process, mode)), ms }),
 
     // --- Live control ---
@@ -342,7 +351,8 @@ function createFinder({ imagesDir, recordingsDir, isOwnProcess, hideOverlayFromC
     },
 
     // --- Recordings ---
-    recStart: async ({ process, mode, flow, by }) => recordings.start(await lookAt(process, mode), { flow, mode, by }),
+    recStart: async ({ process, mode, flow, by, isLookBack }) => recordings.start(await lookAt(process, mode), { flow, mode, by, isLookBack: !!isLookBack }),
+    recClip: (q) => recordings.clip(q),
     recEvent: (entry) => recordings.event(entry),
     recStop: (q) => recordings.stop(q),
     recList: () => recordings.list(),
@@ -427,6 +437,7 @@ function createFinder({ imagesDir, recordingsDir, isOwnProcess, hideOverlayFromC
 
     setRunning(on) {
       isRunning = !!on;
+      onRunning();
       if (!picker) hideOverlayFromCapture(isRunning);
       return true;
     }
@@ -448,6 +459,7 @@ function createFinder({ imagesDir, recordingsDir, isOwnProcess, hideOverlayFromC
     commands,
     recordings,
     pictureFile,
+    get isFlowRunning() { return isRunning; },
     /** Right away, without waiting for the flow */
     stopLive() {
       if (!isLive) return;

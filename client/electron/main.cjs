@@ -13,7 +13,7 @@ const { createMuMu } = require('./mumu.cjs');
 const { createMcp } = require('./mcp.cjs');
 const { connectClaude } = require('./claude.cjs');
 const { connectAntigravity } = require('./antigravity.cjs');
-const { addSkill, SKILL } = require('./skill.cjs');
+const { addSkill, skillState, SKILL } = require('./skill.cjs');
 
 const APP_NAME = 'Macro Control Center';
 const DEV_URL = 'http://127.0.0.1:5189';
@@ -345,6 +345,36 @@ function hideOverlay() {
   if (isAlive(overlayWindow)) overlayWindow.hide();
 }
 
+// An alert is shown in the HUD, which comes up for it and goes again when it was not there before
+const ALERT_MS = 15000;
+let alert = null;
+let alertTimer = null;
+let hidesAfterAlert = false;
+
+function tellAlert() {
+  if (isAlive(overlayWindow)) overlayWindow.webContents.send('bus:message', { type: 'alert', alert });
+}
+
+function showAlert({ title, text, kind }) {
+  const isShown = isAlive(overlayWindow) && overlayWindow.isVisible();
+  if (!isShown) hidesAfterAlert = true;
+  alert = { title: String(title ?? '').slice(0, 200), text: String(text ?? '').slice(0, 300), kind: kind === 'error' ? 'error' : 'info' };
+  showOverlay();
+  tellAlert(); // a HUD that is only being made asks for it itself
+  if (isAlive(mainWindow) && !mainWindow.isFocused()) mainWindow.flashFrame(true);
+  clearTimeout(alertTimer);
+  alertTimer = setTimeout(closeAlert, ALERT_MS);
+}
+
+function closeAlert() {
+  clearTimeout(alertTimer);
+  if (!alert) return;
+  alert = null;
+  tellAlert();
+  if (hidesAfterAlert) hideOverlay();
+  hidesAfterAlert = false;
+}
+
 let hasUnsavedChanges = false;
 let closeConfirmed = false;
 let isQuitting = false;
@@ -432,11 +462,13 @@ function createWindow() {
 const SHORTCUT_ACTIONS = {
   toggleRun: 'TOGGLE_RUN',
   togglePause: 'TOGGLE_PAUSE',
-  emergencyStop: 'EMERGENCY_STOP'
+  emergencyStop: 'EMERGENCY_STOP',
+  saveClip: 'SAVE_CLIP'
 };
 const SHORTCUT_DEBOUNCE_MS = 200;
 
-let configuredShortcuts = { toggleRun: 'F6', togglePause: 'F7', emergencyStop: 'F8' };
+let configuredShortcuts = { toggleRun: 'F6', togglePause: 'F7', emergencyStop: 'F8', saveClip: 'F9' };
+let clipKey = null; // only taken from other programs while a flow runs
 let shortcutsSuspended = false;
 let failedShortcuts = [];
 let shortcutsRegistered = false;
@@ -472,6 +504,7 @@ function setBoardActive(isActive) {
 function applyExtraStopKeys() {
   for (const accelerator of extraStopKeys) globalShortcut.unregister(accelerator);
   extraStopKeys = [];
+  applyClipKey();
   if (!isBoardActive || !pressesRealKeys() || !shortcutsRegistered) return;
   const { emergencyStop, toggleRun, togglePause } = configuredShortcuts;
   for (const accelerator of stopVariants(normalizeAccelerator(emergencyStop), [toggleRun, togglePause].map(normalizeAccelerator))) {
@@ -483,12 +516,25 @@ function applyExtraStopKeys() {
   }
 }
 
+function applyClipKey() {
+  if (clipKey) globalShortcut.unregister(clipKey);
+  clipKey = null;
+  if (!finder?.isFlowRunning || !shortcutsRegistered) return;
+  const accelerator = normalizeAccelerator(configuredShortcuts.saveClip);
+  try {
+    if (accelerator && globalShortcut.register(accelerator, () => handleShortcut('SAVE_CLIP'))) clipKey = accelerator;
+  } catch (err) {
+    console.error(`[Shortcut] ${accelerator}:`, err.message);
+  }
+}
+
 function applyShortcuts(force = false) {
   const shouldRegister = !(shortcutsSuspended && isAlive(mainWindow) && mainWindow.isFocused());
   if (force !== true && shouldRegister === shortcutsRegistered) return;
 
   globalShortcut.unregisterAll();
   extraStopKeys = [];
+  clipKey = null;
   shortcutsRegistered = shouldRegister;
   if (!shouldRegister) return;
 
@@ -560,8 +606,19 @@ ipcMain.handle('window:close', (event, force) => {
 ipcMain.handle('window:is-maximized', () => isAlive(mainWindow) && mainWindow.isMaximized());
 ipcMain.handle('window:set-unsaved', (event, unsaved) => { hasUnsavedChanges = !!unsaved; });
 
-ipcMain.handle('overlay:show', () => showOverlay());
-ipcMain.handle('overlay:hide', () => hideOverlay());
+ipcMain.handle('overlay:show', () => {
+  hidesAfterAlert = false;
+  showOverlay();
+});
+// The run is over, but what it had to say stays for a moment. The button in the HUD hides both.
+ipcMain.handle('overlay:hide', (event) => {
+  if (!alert) return hideOverlay();
+  hidesAfterAlert = true;
+  if (isAlive(overlayWindow) && event.sender === overlayWindow.webContents) closeAlert();
+});
+ipcMain.handle('alert:show', (event, wanted) => showAlert(wanted || {}));
+ipcMain.handle('alert:current', () => alert);
+ipcMain.handle('alert:close', () => closeAlert());
 ipcMain.handle('overlay:toggle', () => {
   if (isAlive(overlayWindow) && overlayWindow.isVisible()) hideOverlay();
   else showOverlay();
@@ -629,6 +686,7 @@ ipcMain.handle('mcp:connect-claude', () => connectClaude(mcp.status()));
 ipcMain.handle('mcp:connect-antigravity', () => connectAntigravity(mcp.status()));
 ipcMain.handle('mcp:skill', () => SKILL);
 ipcMain.handle('mcp:add-skill', () => addSkill());
+ipcMain.handle('mcp:skill-state', () => skillState());
 ipcMain.handle('mcp:answer', (event, id, answer) => {
   calls.get(id)?.(answer);
   calls.delete(id);
@@ -670,6 +728,7 @@ if (isFirstInstance) {
         const mode = chosen || store.get(INPUT_MODE_KEY);
         return mode === 'mumu' ? mumu.source() : mode === 'window' ? { via: 'window' } : {};
       },
+      onRunning: () => applyClipKey(),
       stepBack: () => { if (isAlive(mainWindow)) mainWindow.minimize(); },
       returnToApp: () => {
         if (!isAlive(mainWindow)) return;

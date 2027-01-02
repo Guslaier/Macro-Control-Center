@@ -46,5 +46,37 @@ Watch it while it runs, as you would watch a friend play. "run_flow" answers aft
 - Is it stuck, on a wrong page, or about to press something wrong? "stop" at once. Repair that block and run it again.
 - You want to see something better? "look" works during the run too, with a region, values and checks.
 
+## What a flow should react to
+This comes from a fishing game in a 3D world. A flow that looked for the "!" sign and the number of baits got one bite and missed one. The next one, which also watched the float, got 5 of 5, and then often pulled too early in other places: it believed a single look. The third looks again before it pulls.
+- A picture is right for menus and panels. A thing in the world is larger or smaller with the distance, changes its color, and from its edge it is only a line. Do not collect a picture of every size. Look for another sign.
+- Good signs look the same from every side: texts, numbers and bars with a fixed place on the screen, or something with a color of its own that disappears, like a float that is pulled under.
+- Put two or three signs that do not depend on each other into one SELECT. The first that comes decides, so one of them may fail.
+- "Gone" only counts for something that was there. Remember that first: {"type":"SET","name":"afloat","formula":"seen(float)"}. Without it the condition is true before anything has happened.
+- "Gone" also needs several looks. One look without it may be one wave, and the flow acts too early. Give that check "sure": 6, such as {"type":"CASE","conditions":[{"formula":"afloat > 0 and seen(float) = 0"}],"sure":6,"then":[...]}: it only counts when 6 looks in a row agree, and a false alarm does not end the wait. That takes about half a second, so check that there is time for it.
+- An amount that is written on the screen is a better sign than a bar or a color: read it with a value of the kind "number" and teach it the digits with "teach_number". Teach from a recorded picture when the number changes by itself: between your look and your answer it may be another one. Check the picture that comes back, then try every digit with "measure_recording" before you rely on it.
+- Hints on the screen tell you the state. When the text says "cast" again, the fish is gone: go on at once instead of waiting until the time is over.
+- A text on the screen has the world behind it, and bright sand can look like the text. Remember the value when the wait begins, {"type":"SET","name":"i0","formula":"hint"}, and compare with that: "hint > i0 + 10" instead of "hint > 10".
+- Take the colors of a thing from pictures by day and by night, and measure them also where it is not. A dark red that is in the soil too means that the float never disappears. In "measure_recording" a value of 0 can still be a few pixels, only "-" is not seen.
+
+## Do not believe a rule before you have counted
+- "Every bite takes one bait" was true in a dozen recorded bites, and then wrong in 4 of 5. Say how often you have seen something, and keep a second sign next to it.
+- Count how often it came, how often the flow acted, and how often that worked. "It caught one" hides the one that it missed.
+- "Nothing came" in the log is where to look first. Go through the pictures of that wait with "view_recording": was something there that the flow did not see?
+- A picture from the user of a moment that went wrong is a test. The next version has to get that one right too.
+- Try a new version on all recordings with "try_flow" before you ask for another real run. Look up in the pictures when it should have pressed, and give those moments as "expect": then you can say how many were right, missed and wrong. The pictures do not answer to your flow, so what comes after a wrong press means little.
+- Five of five in one place says nothing about another place, another light or another distance. Say where you have tried it.
+- Of runs that the user starts, only the last 30 seconds are kept in memory. They become a recording when the run ends with an error, when the flow has a CLIP block, or when the user presses the hotkey (F9). Put a CLIP where the flow misses something. For all of a run the user chooses "Keep pictures" "of the whole run" (in Thai "เก็บภาพ" "ทั้งการรัน") on the Flow page.
+- "run_history" says what the long runs of the user came to: how many rounds, what was counted, why it ended.
+
+## Let go in time
+- Keys of a LIVE block stay down until it ends. End it as soon as its panel is gone ("until": "age(box) > 0.15"), and let rules for keys that also walk need a fresh value ("and age(box) < 0.08"). Half a second too long, and the character walks away from its place.
+- The message after a success can cover what the next round has to read. Wait until it is gone.
+- The same action can end in several ways, for example a treasure without the small game. Wait for all of them in one SELECT.
+
+## When it runs for a long time
+- Count tries without success. After a few of them NOTIFY with what the user should check, then STOP. A single miss is a NOTIFY with "sound": false. Nothing to say in a normal round.
+- Tell the user what has to stay as it is: the place, the camera, the size of the window.
+- A flow that you save is not the one that Start and the hotkey run. Tell the user to open it on the Flow page and press "Use this flow" (in Thai "ใช้ตัวนี้รัน").
+
 ## At the end
-Say what you pressed, what came out of it, and what you did not try. If a run was stopped by the user or not allowed, stop and ask before you go on.
+Say what you pressed, what came out of it, and what you did not try, also what never came up during your run. If a run was stopped by the user or not allowed, stop and ask before you go on.

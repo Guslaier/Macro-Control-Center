@@ -172,6 +172,19 @@ static class Win {
         try { return GetDpiForWindow(h) / (double)Dpi(h); } catch (EntryPointNotFoundException) { return 1; }
     }
 
+    static IntPtr woken;
+    /// <summary>
+    /// The very first picture of a covered window that does not move is black, because Windows has not put it
+    /// together yet. So one is taken for nothing before the first one that counts.
+    /// </summary>
+    public static IntPtr Awake(IntPtr h) {
+        if (h == woken) return h;
+        using (Print(h, new Rectangle(0, 0, 1, 1))) { }
+        System.Threading.Thread.Sleep(60);
+        woken = h;
+        return h;
+    }
+
     /// <summary>Lets the window draw itself, so it does not matter what is in front of it</summary>
     public static Bitmap Print(IntPtr h, Rectangle part) {
         const uint WithEverything = 2;

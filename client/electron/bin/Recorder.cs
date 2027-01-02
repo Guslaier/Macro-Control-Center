@@ -1,5 +1,6 @@
 // Keeps what a run looked like: small jpg files, named by the milliseconds since the start, and
 // values.jsonl with everything that was read. Part of ScreenFinder.exe. recordings.cjs owns the folder.
+// With "keep" nothing is written at first: only the last seconds stay in memory, until Clip() saves them.
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -14,15 +15,21 @@ using System.Web.Script.Serialization;
 static class Recorder {
     const double SlowEvery = 0.5, LiveEvery = 0.2; // seconds between two pictures
     const int MaxWaiting = 6;
-    const long Quality = 82;
+    const long Quality = 82, MaxKeptBytes = 120000000;
 
-    class Item { public string File; public Bitmap Picture; }
+    class Item { public int Ms; public Bitmap Picture; }
+    class Kept { public int Ms; public byte[] Jpg; }
+    class Noted { public int Ms; public Dictionary<string, object> Fields; }
 
     static readonly object gate = new object();
     static readonly Camera camera = new Camera();
     static readonly Queue<Item> waiting = new Queue<Item>();
     static readonly ImageCodecInfo jpg = ImageCodecInfo.GetImageEncoders().First(c => c.FormatID == ImageFormat.Jpeg.Guid);
     static readonly JavaScriptSerializer json = new JavaScriptSerializer();
+    static readonly LinkedList<Kept> kept = new LinkedList<Kept>();
+    static readonly LinkedList<Noted> keptLines = new LinkedList<Noted>();
+    static int keepMs; // 0: all of it goes to the folder
+    static bool isWriting;
     static string folder;
     static StreamWriter lines;
     static double startedAt, pictureAt, slowEvery = SlowEvery;
@@ -37,7 +44,10 @@ static class Recorder {
         folder = Ask.Str(q, "folder");
         maxBytes = (long)Ask.Num(q, "maxBytes", 250e6);
         slowEvery = Math.Max(LiveEvery, Ask.Num(q, "every", SlowEvery));
-        lines = new StreamWriter(Path.Combine(folder, "values.jsonl"), false, new UTF8Encoding(false));
+        keepMs = (int)(Ask.Num(q, "keep", 0) * 1000);
+        kept.Clear();
+        keptLines.Clear();
+        lines = keepMs > 0 ? null : LinesIn(folder);
         startedAt = Clock.Now;
         pictureAt = -99;
         bytes = count = sameCount = 0;
@@ -57,9 +67,32 @@ static class Recorder {
         looker.Join(3000);
         lock (gate) Monitor.PulseAll(gate);
         writer.Join(5000);
-        lock (gate) { if (lines != null) lines.Dispose(); lines = null; }
+        lock (gate) { if (lines != null) lines.Dispose(); lines = null; kept.Clear(); keptLines.Clear(); }
         return new { pictures = count, bytes, dpi };
     }
+
+    static StreamWriter LinesIn(string folder) { return new StreamWriter(Path.Combine(folder, "values.jsonl"), false, new UTF8Encoding(false)); }
+
+    /// <summary>Writes the last seconds that are in memory into a folder, as if they had been recorded there</summary>
+    public static object Clip(Dictionary<string, object> q) {
+        string to = Ask.Str(q, "folder");
+        int now = Ms(Clock.Now), from = Math.Max(0, now - (int)(Ask.Num(q, "seconds", 30) * 1000));
+        Kept[] pictures;
+        Noted[] notes;
+        lock (gate) {
+            // What was seen last is still on its way
+            for (int i = 0; i < 20 && isOn && (waiting.Count > 0 || isWriting); i++) Monitor.Wait(gate, 100);
+            pictures = kept.Where(p => p.Ms >= from).ToArray();
+            Kept before = kept.LastOrDefault(p => p.Ms < from); // what it looked like at the start
+            if (before != null) pictures = new[] { before }.Concat(pictures).ToArray();
+            notes = keptLines.Where(n => n.Ms >= from).ToArray();
+        }
+        long size = 0;
+        foreach (Kept p in pictures) { File.WriteAllBytes(Path.Combine(to, Name(p.Ms - from)), p.Jpg); size += p.Jpg.Length; }
+        using (StreamWriter w = LinesIn(to)) foreach (Noted n in notes) w.Write(Text(n.Ms - from, n.Fields));
+        return new { from, ms = now - from, pictures = pictures.Length, bytes = size, dpi };
+    }
+    static string Name(int ms) { return Math.Max(0, ms).ToString("D8") + ".jpg"; }
 
     // While nothing else looks at the window, this does
     static void Look(Target target) {
@@ -85,8 +118,7 @@ static class Recorder {
         sameCount = 0;
         Bitmap copy;
         using (Bitmap b = shot.AsBitmap()) copy = new Bitmap(b);
-        string name = Math.Max(0, Ms(shot.At)).ToString("D8");
-        lock (gate) { waiting.Enqueue(new Item { File = Path.Combine(folder, name + ".jpg"), Picture = copy }); Monitor.PulseAll(gate); }
+        lock (gate) { waiting.Enqueue(new Item { Ms = Ms(shot.At), Picture = copy }); Monitor.PulseAll(gate); }
     }
 
     static unsafe long Sum(Shot s) {
@@ -104,27 +136,58 @@ static class Recorder {
                 while (waiting.Count == 0 && isOn) Monitor.Wait(gate, 200);
                 if (waiting.Count == 0) return;
                 item = waiting.Dequeue();
+                isWriting = true;
             }
             try {
-                item.Picture.Save(item.File, jpg, how);
-                bytes += new FileInfo(item.File).Length;
+                if (keepMs > 0) Keep(item, how);
+                else {
+                    string file = Path.Combine(folder, Name(item.Ms));
+                    item.Picture.Save(file, jpg, how);
+                    bytes += new FileInfo(file).Length;
+                }
                 count++;
-            } catch (Exception) { bytes = long.MaxValue; } // the disk is full: no more pictures, the run goes on
+            } catch (Exception) { if (keepMs == 0) bytes = long.MaxValue; } // the disk is full: no more pictures, the run goes on
             item.Picture.Dispose();
+            lock (gate) { isWriting = false; Monitor.PulseAll(gate); }
         }
     }
 
-    static void Line(object o) {
+    static void Keep(Item item, EncoderParameters how) {
+        MemoryStream to = new MemoryStream();
+        item.Picture.Save(to, jpg, how);
         lock (gate) {
-            if (!isOn || lines == null) return;
-            try { lines.Write(json.Serialize(o) + "\n"); } catch (IOException) { }
+            kept.AddLast(new Kept { Ms = item.Ms, Jpg = to.ToArray() });
+            bytes += to.Length;
+            // One older than that stays, it shows how things were at the start
+            while (kept.Count > 2 && (kept.First.Next.Value.Ms < item.Ms - keepMs || bytes > MaxKeptBytes)) { bytes -= kept.First.Value.Jpg.Length; kept.RemoveFirst(); }
+        }
+    }
+
+    static string Text(int ms, Dictionary<string, object> fields) {
+        Dictionary<string, object> all = new Dictionary<string, object> { { "t", Math.Max(0, ms) } };
+        foreach (KeyValuePair<string, object> f in fields) all[f.Key] = f.Value;
+        return json.Serialize(all) + "\n";
+    }
+    static void Line(double at, Dictionary<string, object> fields) {
+        int ms = Ms(at);
+        lock (gate) {
+            if (!isOn) return;
+            if (keepMs > 0) {
+                keptLines.AddLast(new Noted { Ms = ms, Fields = fields });
+                while (keptLines.First.Value.Ms < ms - keepMs) keptLines.RemoveFirst();
+            } else if (lines != null) {
+                try { lines.Write(Text(ms, fields)); } catch (IOException) { }
+            }
         }
     }
     static int Ms(double at) { return (int)Math.Round((at - startedAt) * 1000); }
 
     public static void Values(double at, IEnumerable<Sensor> sensors, IEnumerable<int> held) {
         if (!isOn) return;
-        Line(new { t = Ms(at), v = sensors.ToDictionary(s => s.Name, s => s.Value == null ? (double?)null : Math.Round(s.Value.Value, 2)), seen = sensors.Where(s => s.Seen).Select(s => s.Name).ToArray(), held = held == null ? null : held.ToArray() });
+        Line(at, new Dictionary<string, object> {
+            { "v", sensors.ToDictionary(s => s.Name, s => s.Value == null ? (double?)null : Math.Round(s.Value.Value, 2)) },
+            { "seen", sensors.Where(s => s.Seen).Select(s => s.Name).ToArray() }, { "held", held == null ? null : held.ToArray() }
+        });
     }
-    public static void Note(string kind, string text) { if (isOn) Line(new { t = Ms(Clock.Now), kind, text }); }
+    public static void Note(string kind, string text) { if (isOn) Line(Clock.Now, new Dictionary<string, object> { { "kind", kind }, { "text", text } }); }
 }

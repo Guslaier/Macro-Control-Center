@@ -31,4 +31,15 @@ function addSkill(env = process.env) {
   }
 }
 
-module.exports = { addSkill, SKILL };
+/** { isThere, isOld }: an older text of ours lies in a folder. Only looks, and changes nothing. */
+function skillState(env = process.env) {
+  try {
+    const ours = foldersFor(env.USERPROFILE).map((dir) => path.join(dir, 'SKILL.md')).filter((file) => fs.existsSync(file))
+      .map((file) => fs.readFileSync(file, 'utf8').replace(/\r\n/g, '\n')).filter((text) => text.includes(MARK));
+    return { isThere: ours.length > 0, isOld: ours.some((text) => text !== SKILL) };
+  } catch (err) {
+    return { isThere: false, isOld: false };
+  }
+}
+
+module.exports = { addSkill, skillState, SKILL };

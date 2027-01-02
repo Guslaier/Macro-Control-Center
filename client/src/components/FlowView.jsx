@@ -3,23 +3,26 @@ import { AlertTriangle, Copy, Download, Eye, Lock, Plus, Redo2, Trash2, Undo2, U
 import { MAX_LOOPS } from '../services/macroModel.js';
 import { resolveKey } from '../services/keyCatalog.js';
 import {
-  MAX_BLOCKS, MAX_CONDITIONS, MAX_MINUTES, anchorOf, conditionsFromPictures, countBlocks, createBlock, duplicateBlock, findBlock,
-  freeName, insertBlocks, isValueCondition, loopNumbers, moveBlock, normalizeCondition, notesOf, removeBlock, updateBlock, valueNames
+  MAX_BLOCKS, MAX_CONDITIONS, MAX_FUNCTIONS, MAX_MINUTES, addFunction, anchorOf, callCounts, conditionsFromPictures, countBlocks, createBlock, duplicateBlock, findBlock,
+  freeName, insertBlocks, isValueCondition, loopNumbers, moveBlock, normalizeCondition, notesOf, removeBlock, removeFunction, updateBlock, updateFunction, valueNames
 } from '../services/flowModel.js';
 import { modeOf, recordSetting } from '../services/flowControl.js';
 import { INPUT_MODES, modeInfo } from '../services/inputMode.js';
 import { askConfirm, toast } from '../services/uiBus.js';
 import { FlowList } from './FlowBlock';
+import { FlowFunctions } from './FlowFunctions';
 import { FlowLog } from './FlowLog';
 import { FlowValues } from './FlowValues';
 import { Recordings } from './Recordings';
+import { RunHistory } from './RunHistory';
 import { KeyPicker } from './KeyPicker';
 import { NumberField } from './NumberField';
-import { Menu, Segmented, Switch } from './ui';
+import { Menu, Segmented } from './ui';
 import { WindowPicker } from './WindowPicker';
 import { t, useLanguage } from '../services/language.js';
 
 const LOOP_OPTIONS = [['once', 'Once'], ['count', 'Number of times'], ['infinite', 'Until stopped']];
+const KEEP_OPTIONS = [['last', 'when something goes wrong'], ['all', 'of the whole run'], ['none', 'never']];
 const DEFAULT_WAIT_MS = 10000;
 const api = typeof window !== 'undefined' ? window.electronAPI?.flow : undefined;
 
@@ -30,7 +33,7 @@ export function FlowView({ store, profiles, connection, state, lines, problems, 
   const [dragId, setDragId] = useState(null);
   const [dropAt, setDropAt] = useState(null);
   const [keyChoice, setKeyChoice] = useState(null); // { key, withMouse, onSelect } while the list of keys is open
-  const [isRecorded, setIsRecorded] = useState(recordSetting.get);
+  const [keeps, setKeeps] = useState(recordSetting.get);
   const [isPicking, setIsPicking] = useState(false);
   const [windowError, setWindowError] = useState('');
   const importRef = useRef(null);
@@ -96,6 +99,16 @@ export function FlowView({ store, profiles, connection, state, lines, problems, 
     } else if (type === 'SET') {
       const name = freeName(flow, 'count');
       block = createBlock('SET', { name, formula: `${name} + 1` });
+    } else if (type === 'NOTIFY') {
+      block = createBlock('NOTIFY', { text: t('Please have a look.') });
+    } else if (type === 'CALL') {
+      // The first one does not have to be made somewhere else before
+      setOpenPalette(null);
+      edit((f) => {
+        const made = f.functions.length ? { flow: f, fn: f.functions[0] } : addFunction(f);
+        return insertBlocks(made.flow, [createBlock('CALL', { functionId: made.fn.id })], at);
+      });
+      return;
     } else {
       block = createBlock(type, type === 'MACRO' ? { macroId: profiles.find((p) => p.steps.length)?.id || '' } : {});
     }
@@ -119,6 +132,20 @@ export function FlowView({ store, profiles, connection, state, lines, problems, 
     add,
     edit: (id, fields, group) => edit((f) => updateBlock(f, id, fields), group),
     remove: (id) => edit((f) => removeBlock(f, id)),
+    switchOff: (block) => edit((f) => updateBlock(f, block.id, { off: !block.off })),
+    setRepeat: (block, how) => ctx.edit(block.id, {
+      forever: how === 'forever',
+      until: how === 'until',
+      ...(how === 'until' && !block.conditions ? { conditions: [normalizeCondition(newValueCondition())], match: 'all', area: null, sure: 1 } : {})
+    }),
+    chooseFunction: (id, functionId) => {
+      if (functionId !== '+') return ctx.edit(id, { functionId });
+      if (flow.functions.length >= MAX_FUNCTIONS) return toast('error', t('A flow can have {0} functions at most.', MAX_FUNCTIONS));
+      return edit((f) => {
+        const made = addFunction(f);
+        return updateBlock(made.flow, id, { functionId: made.fn.id });
+      });
+    },
     duplicate: (id) => edit((f) => duplicateBlock(f, id)),
     pickKey: setKeyChoice,
     addValueCondition: (block) => editConditions(block.id, (list) => [...list, normalizeCondition(newValueCondition())].slice(0, MAX_CONDITIONS)),
@@ -296,7 +323,9 @@ export function FlowView({ store, profiles, connection, state, lines, problems, 
       <section className="panel flow-list" inert={isLocked || isPicking}>
         <div className="flow-tools">
           <h2>{t('Blocks')}</h2>
-          <label className="check" title={t('Keeps pictures and values of each run, to look at afterwards. They stay on this PC.')}><Switch id="switch-record" checked={isRecorded} label={t('Record runs')} onChange={(on) => { recordSetting.set(on); setIsRecorded(on); }} /> {t('Record runs')}</label>
+          <label className="check" title={t('Pictures and values of a run, to look at afterwards. They stay on this PC. "When something goes wrong" saves only the last 30 seconds: on an error, with the hotkey, or with the block "Save the last half minute".')}>{t('Keep pictures')}
+            <select id="select-keep" value={keeps} onChange={(e) => { recordSetting.set(e.target.value); setKeeps(e.target.value); }} style={{ width: 196 }}>{KEEP_OPTIONS.map(([what, label]) => <option key={what} value={what}>{t(label)}</option>)}</select>
+          </label>
           <button id="btn-flow-try" type="button" className="btn" onClick={() => onTry(flow)} disabled={isLocked} title={t('Looks for the pictures and writes down what it would do, but presses and clicks nothing')}><Eye size={14} /> {t('Try without clicking')}</button>
         </div>
         {flow.blocks.length === 0 && (
@@ -308,8 +337,19 @@ export function FlowView({ store, profiles, connection, state, lines, problems, 
         <FlowList blocks={flow.blocks} parentId={null} branch="blocks" ctx={ctx} addLabel={flow.blocks.length ? t('Add to the end of the flow') : t('Add')} />
       </section>
 
+      <FlowFunctions
+        functions={flow.functions}
+        counts={callCounts(flow)}
+        ctx={ctx}
+        isLocked={isLocked || isPicking}
+        onAdd={() => edit((f) => addFunction(f).flow)}
+        onRename={(id, name) => edit((f) => updateFunction(f, id, { name }), `fn-${id}`)}
+        onRemove={(id) => edit((f) => removeFunction(f, id))}
+      />
+
       <FlowLog lines={isOwnRun ? lines : []} isActive={isLocked} />
-      <Recordings flow={flow} isRunning={isLocked} />
+      <RunHistory flow={flow} isRunning={isLocked} />
+      <Recordings flow={flow} profiles={profiles} isRunning={isLocked} clips={isOwnRun ? state.clips : 0} />
 
       <KeyPicker
         isOpen={keyChoice !== null}

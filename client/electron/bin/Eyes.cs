@@ -262,6 +262,7 @@ class Sensor {
     double min;
     List<Dictionary<string, object>> looks;
     readonly CopyFinder copy = new CopyFinder();
+    Digits digits;
 
     // The result
     public double? Value;
@@ -270,6 +271,8 @@ class Sensor {
     public Rectangle Hit;         // what was found in there, if it has a place
 
     /// <summary>"copy": how large it turned out to be, in percent</summary>
+    /// <summary>"number": what is written there, with ? for a sign that is not known</summary>
+    public string Text { get { return Kind == "number" ? digits.Text : null; } }
     public int Size { get { return Kind == "copy" ? (sizePercent > 0 ? sizePercent : (int)Math.Round(copy.Size * 100)) : 0; } }
     bool IsUpright { get { return Dir == "up" || Dir == "down"; } }
     bool IsBackwards { get { return Dir == "up" || Dir == "left"; } }
@@ -281,6 +284,7 @@ class Sensor {
             Name = Ask.Str(q, "name"), Kind = Ask.Str(q, "kind"), Dir = Ask.Str(q, "dir"),
             area = Area.From(Ask.Get(q, "area") as Dictionary<string, object>), from = Area.From(Ask.Get(q, "from") as Dictionary<string, object>),
             colors = ((IEnumerable)Ask.Get(q, "colors") ?? new object[0]).Cast<IEnumerable>().Select(c => c.Cast<object>().Select(Convert.ToInt32).ToArray()).ToArray(),
+            digits = Ask.Str(q, "kind") == "number" ? new Digits(Ask.List(q, "signs")) : null,
             tolerance = Ask.Int(q, "tolerance"), sizePercent = Ask.Int(q, "size"), min = Ask.Num(q, "min", 0.8), looks = Ask.List(q, "looks")
         };
     }
@@ -288,10 +292,12 @@ class Sensor {
     public void Read(Shot shot) {
         Seen = false;
         Hit = Rectangle.Empty;
+        if (Kind == "share") Value = 0; // also when the panel it belongs to is gone. The others keep their last number.
         Where = area.In(shot);
         if (Where.Width < 2 || Where.Height < 2) return;
         if (Kind == "picture") ReadPicture(shot);
         else if (Kind == "copy") ReadCopy(shot);
+        else if (Kind == "number") ReadNumber(shot);
         else ReadColor(shot.Cut(Where));
     }
 
@@ -357,6 +363,20 @@ class Sensor {
         Value = IsUpright ? Percent(best.Y + best.H / 2.0, Where.Height) : Percent(best.X + best.W / 2.0, Where.Width);
         Seen = true;
         Hit = new Rectangle(Where.X + best.X, Where.Y + best.Y, best.W, best.H);
+    }
+
+    void ReadNumber(Shot shot) {
+        Rectangle hit;
+        double? number = digits.Read(shot.Cut(Where), colors, tolerance, out hit);
+        if (hit.Width > 0) Hit = new Rectangle(Where.X + hit.X, Where.Y + hit.Y, hit.Width, hit.Height);
+        if (number == null) return;
+        Value = number;
+        Seen = true;
+    }
+    /// <summary>"number": what is written there right now is `says`</summary>
+    public object Learn(Shot shot, string says) {
+        Where = area.In(shot);
+        return digits.Learn(shot.Cut(Where), colors, tolerance, says);
     }
 
     void ReadCopy(Shot shot) {

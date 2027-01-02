@@ -7,6 +7,7 @@ import { serialManager } from '../services/serialManager.js';
 import { INPUT_MODES, MUMU_PLAYER_KEY, isHiddenMode, modeInfo } from '../services/inputMode.js';
 import { focusGuardService } from '../services/focusGuardService.js';
 import { storage } from '../services/storage.js';
+import { alertAtEnd, alertSound, showAlert } from '../services/alerts.js';
 import { tryWindow } from '../services/windowTest.js';
 import { toast } from '../services/uiBus.js';
 import { UI_SCALES, setUiScale, useUiScale } from '../services/uiScale.js';
@@ -20,7 +21,8 @@ const CUSTOM_PORT = '__custom__';
 const HOTKEY_HELP = {
   toggleRun: 'Starts what is chosen on the Run page, or stops it. Works the same on every page.',
   togglePause: 'Pauses the macro and carries on from the same step.',
-  emergencyStop: 'Stops at once and lets go of every key.'
+  emergencyStop: 'Stops at once and lets go of every key.',
+  saveClip: 'While a flow runs: saves how the last 30 seconds looked, to find out what went wrong.'
 };
 const SCALE_OPTIONS = UI_SCALES.map((s) => [s, `${Math.round(s * 100)}%`]);
 
@@ -267,7 +269,7 @@ function HotkeySettings({ isRunning }) {
         <div className="notice error" id="hotkey-failed"><AlertTriangle size={14} /> <span>{t('Not working:')} {failed.map((n) => `${t(SHORTCUT_LABELS[n])} (${shortcuts[n]})`).join(', ')}{t('. Another program is using the key, so choose a different one.')}</span></div>
       )}
       <Row title={t('Hotkeys work while other programs are open')} help={t('If one does nothing in a program that runs as administrator, run this app as administrator too.')}>
-        <button id="btn-reset-hotkeys" type="button" className="btn quiet" onClick={() => save(DEFAULT_SHORTCUTS)}>{t('Reset to F6, F7, F8')}</button>
+        <button id="btn-reset-hotkeys" type="button" className="btn quiet" onClick={() => save(DEFAULT_SHORTCUTS)}>{t('Reset to F6, F7, F8, F9')}</button>
       </Row>
     </section>
   );
@@ -289,6 +291,23 @@ function GuardSettings() {
         </Row>
       )}
       {guard.enabled && !guard.target.process && <div className="notice"><AlertTriangle size={14} /> <span>{t('Choose a window. Until then the macro never pauses by itself.')}</span></div>}
+    </section>
+  );
+}
+
+function AlertSettings() {
+  const [atEnd, setAtEnd] = useState(alertAtEnd.get);
+  const [hasSound, setHasSound] = useState(alertSound.get);
+  const change = (setting, show) => (isOn) => { setting.set(isOn); show(isOn); };
+  return (
+    <section className="panel">
+      <Row title={t('When a flow ends by itself')} help={t('Also over other windows, in the floating panel. Not when you stop it, or while you are in this app.')}>
+        <Switch id="switch-alert-end" checked={atEnd} onChange={change(alertAtEnd, setAtEnd)} label={t('When a flow ends by itself')} />
+      </Row>
+      <Row title={t('Sound')} help={t('Plays with every alert, also with "Alert me" in a flow.')}>
+        <button id="btn-alert-try" type="button" className="btn" onClick={() => showAlert({ title: 'Macro Control Center', text: t('This is what an alert looks like.') })}>{t('Try it')}</button>
+        <Switch id="switch-alert-sound" checked={hasSound} onChange={change(alertSound, setHasSound)} label={t('Sound')} />
+      </Row>
     </section>
   );
 }
@@ -350,6 +369,8 @@ export function SettingsView({ connection, telemetry, autoStopMinutes, onAutoSto
 
       {window.electronAPI && (
         <>
+          <h2 className="group-title">{t('Alerts')}</h2>
+          <AlertSettings />
           <h2 className="group-title">{t('Display')}</h2>
           <section className="panel">
             <Row title={t('Size')} help={t('Ctrl + and Ctrl - also change it. Ctrl 0 goes back to 120%.')}>

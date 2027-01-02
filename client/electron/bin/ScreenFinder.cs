@@ -308,7 +308,7 @@ static class Program {
                 using (whole) return whole.Clone(Rectangle.Intersect(part, new Rectangle(Point.Empty, whole.Size)), PixelFormat.Format32bppRgb);
             } };
         }
-        IntPtr h = Win.Behind(Str(q, "process"));
+        IntPtr h = Win.Awake(Win.Behind(Str(q, "process")));
         return new View { At = Win.Whole(h), Dpi = Win.Dpi(h), Window = h, Capture = part => Win.Print(h, part) };
     }
 
@@ -376,7 +376,7 @@ static class Program {
     }
     static object Box(Rectangle r) { return r.Width < 1 ? null : new { x = r.X, y = r.Y, w = r.Width, h = r.Height }; }
     static Dictionary<string, object> Answer(List<Sensor> list) {
-        return list.ToDictionary(s => s.Name, s => (object)new { value = s.Value == null ? (double?)null : Math.Round(s.Value.Value, 2), seen = s.Seen, area = Box(s.Where), hit = Box(s.Hit), size = s.Size });
+        return list.ToDictionary(s => s.Name, s => (object)new { value = s.Value == null ? (double?)null : Math.Round(s.Value.Value, 2), seen = s.Seen, area = Box(s.Where), hit = Box(s.Hit), size = s.Size, text = s.Text });
     }
 
     static object Read(Dictionary<string, object> q) {
@@ -390,6 +390,25 @@ static class Program {
         foreach (Sensor s in list) s.Read(shot);
         if (!Yes(q, "frozen")) Recorder.Values(shot.At, list, null);
         return Answer(list);
+    }
+
+    /// <summary>Learns the signs of a number from the window, or from a picture that was recorded</summary>
+    static object Learn(Dictionary<string, object> q) {
+        Sensor s = Sensor.From(List(q, "sensors")[0]); // not the one that is kept: it knows nothing of what is learned here
+        Shot shot;
+        if (Yes(q, "frozen")) {
+            if (frozen == null) throw new Fail("NO_FRAME");
+            shot = still.FromBitmap(frozen, frozenDpi);
+        } else if (Str(q, "file") == "") shot = new Target(q, eye).Take(Rectangle.Empty);
+        else using (Bitmap b = new Bitmap(Str(q, "file"))) shot = eye.FromBitmap(b, Int(q, "dpi"));
+        Anchor.IsHurried = false;
+        object learned = s.Learn(shot, Str(q, "says"));
+        if (!Yes(q, "withImage")) return learned;
+        // What it was really taught from, because it may have changed since somebody looked
+        using (Bitmap whole = shot.AsBitmap()) {
+            RectangleF part = new RectangleF(s.Where.X / (float)whole.Width, s.Where.Y / (float)whole.Height, s.Where.Width / (float)whole.Width, s.Where.Height / (float)whole.Height);
+            return new { learned, image = Sheet(new[] { whole }, new[] { "taught as " + Str(q, "says") }, 1, part, 320) };
+        }
     }
 
     /// <summary>What there is to see right now, small enough to be shown again and again</summary>
@@ -464,21 +483,37 @@ static class Program {
         } catch (ArgumentException) { throw new Fail("BAD_PICTURE"); } finally { pictures.ForEach(p => p.Dispose()); }
     }
 
+    // The file that is measured right now, so that several checks do not each open it again
+    static string openFile = "";
+    static Bitmap openPicture;
+    static Bitmap Opened(string file) { return file == openFile ? (Bitmap)openPicture.Clone() : new Bitmap(file); }
+    static void Open(string file) {
+        if (openPicture != null) openPicture.Dispose();
+        openPicture = null;
+        openFile = "";
+        if (file == null) return;
+        using (Bitmap b = new Bitmap(file)) openPicture = b.Clone(new Rectangle(Point.Empty, b.Size), PixelFormat.Format32bppRgb); // does not hold on to the file
+        openFile = file;
+    }
+
     /// <summary>Reads values and runs checks on pictures from files, as if each was the window</summary>
     static object Measure(Dictionary<string, object> q) {
+        try { return MeasureAll(q); } catch (ArgumentException) { throw new Fail("BAD_PICTURE"); } finally { Open(null); }
+    }
+    static object MeasureAll(Dictionary<string, object> q) {
         int dpi = Int(q, "dpi");
         List<Sensor> list = List(q, "sensors").Select(Sensor.From).ToList(); // new ones, without a memory of something else
         List<object> rows = new List<object>();
         foreach (object file in (IEnumerable)Get(q, "files")) {
-            Shot shot;
-            try { using (Bitmap b = new Bitmap((string)file)) shot = eye.FromBitmap(b, dpi); } catch (ArgumentException) { throw new Fail("BAD_PICTURE"); }
+            Open((string)file);
+            Shot shot = eye.FromBitmap(openPicture, dpi);
             shot.At = Clock.Now;
             Anchor.IsHurried = false;
             Anchor.Forget();
             foreach (Sensor s in list) s.Read(shot);
             List<object> checks = new List<object>();
             foreach (var check in List(q, "checks")) checks.Add(Find(new Dictionary<string, object>(check) { { "file", file }, { "dpi", dpi } }));
-            rows.Add(new { values = Answer(list), checks });
+            rows.Add(new { values = Answer(list), checks, w = shot.Window.Width, h = shot.Window.Height });
         }
         return new { rows };
     }
@@ -639,7 +674,8 @@ static class Program {
             window = frozenAt;
             dpi = frozenDpi;
         } else if (file != "") {
-            using (Bitmap b = new Bitmap(file)) window = new Rectangle(Point.Empty, b.Size);
+            if (file == openFile) window = new Rectangle(Point.Empty, openPicture.Size);
+            else using (Bitmap b = new Bitmap(file)) window = new Rectangle(Point.Empty, b.Size);
             dpi = Int(q, "dpi");
         } else if (view != null) {
             window = view.At;
@@ -662,7 +698,7 @@ static class Program {
             Area area = Area.From(a);
             Shot shot;
             if (isFrozen) shot = still.FromBitmap(frozen, dpi);
-            else if (file != "") using (Bitmap b = new Bitmap(file)) shot = still.FromBitmap(b, dpi);
+            else if (file != "") using (Bitmap b = Opened(file)) shot = still.FromBitmap(b, dpi);
             else shot = new Target(q, eye).Take(Rectangle.Empty);
             Rectangle r = area.In(shot);
             scale = area.Scale;
@@ -686,7 +722,9 @@ static class Program {
         }
         if (rules.Count == 0) throw new Fail("NO_RULES");
 
-        if (image != null) { } else if (isFrozen || file != "" || testFrame != null) {
+        if (image != null) { } else if (file != "" && file == openFile) {
+            using (Bitmap b = openPicture.Clone(new Rectangle(part.X - window.X, part.Y - window.Y, part.Width, part.Height), PixelFormat.Format32bppRgb)) image = new Vision.Img(b, false);
+        } else if (isFrozen || file != "" || testFrame != null) {
             using (Bitmap whole = isFrozen ? new Bitmap(frozen) : new Bitmap(file != "" ? file : testFrame))
             using (Bitmap b = whole.Clone(new Rectangle(part.X - window.X, part.Y - window.Y, part.Width, part.Height), PixelFormat.Format32bppRgb)) image = new Vision.Img(b, false);
         } else {
@@ -782,6 +820,7 @@ static class Program {
             }
             case "compare": return Compare(q);
             case "read": return Read(q);
+            case "learn": return Learn(q);
             case "watch": return Watch(q);
             case "measure": return Measure(q);
             case "sheet": return SheetOf(q);
@@ -793,6 +832,7 @@ static class Program {
             case "rec-start": return Recorder.Start(q);
             case "rec-note": Recorder.Note(Str(q, "kind"), Str(q, "text")); return new { };
             case "rec-stop": return Recorder.Stop();
+            case "rec-clip": return Recorder.Clip(q);
             case "let-go": return new { count = testFrame != null ? 0 : Win.LetGo() };
             case "at": { // which program would get a click here?
                 string under = testFrame != null ? testProcess : Win.ProcessAt(Int(q, "x"), Int(q, "y"));

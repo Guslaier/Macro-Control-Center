@@ -1,4 +1,4 @@
-# Macro Control Center 2.13
+# Macro Control Center 2.15
 > **Keyboard and mouse automation, through an ESP32 over Bluetooth or without any board**
 
 ---
@@ -101,18 +101,24 @@ A flow is a list of blocks for one chosen window, or for the MuMu player. With t
 
 1. Choose the window, press *Add* and then *If a picture is there* or *Wait for a picture*.
 2. Drag a frame around the button on the frozen screen. Drag a second one near it to be safer: the flow then only acts when both are there, in the same place next to each other.
-3. Fill *Then* and *Otherwise* with blocks: click, hold or release a mouse button, move, drag, scroll, key, wait, run a macro, calculate, live control, loop, leave a loop, another check, or stop.
+3. Fill *Then* and *Otherwise* with blocks: click, hold or release a mouse button, move, drag, scroll, key, wait, run a macro, calculate, live control, loop, leave a loop, go on with the next round, run a function, alert, save the last half minute, another check, or stop.
 4. Press *Test* to see what is found and how well it fits, and *Try without clicking* to go through the flow without pressing anything. Then press *Use this flow* and *Start*.
 
-- **How it finds things**: Template matching on outlines, on this PC. There is no text recognition (OCR) and nothing is uploaded. A word works when you capture it as a picture, in any language.
-- **Conditions**: Several pictures with *and* / *or*, *is there* / *is not there*, a minimum score, a search area, and an optional color check.
-- **Loops**: Each loop has a number, a color and a marked end, also when loops are inside each other. *Leave loop* works like `break` in a program: it leaves the loop it is in, or an outer one that you choose, and goes on after it. *Run the whole flow* at the top is separate from these loops. The app says when blocks can never be reached.
+- **How it finds things**: Template matching on outlines, on this PC. Nothing is uploaded. Only numbers can be read (see *Numbers* below), there is no recognition of other text (OCR). A word works when you capture it as a picture, in any language.
+- **Conditions**: Several pictures with *and* / *or*, *is there* / *is not there*, a minimum score, a search area, and an optional color check. With *looks in a row* the same answer has to come several times, so that one flicker is not taken for the real thing.
+- **Loops**: A loop runs a number of times, without an end, or *until* something is true. Each loop has a number, a color and a marked end, also when loops are inside each other. *Leave loop* works like `break` in a program: it leaves the loop it is in, or an outer one that you choose, and goes on after it. *Next round* works like `continue`: it leaves out the rest of this round. *Run the whole flow* at the top is separate from these loops. The app says when blocks can never be reached.
+- **Functions**: Blocks that are needed in several places are kept once, under a name, and a *Function* block runs them. A change counts everywhere.
+- **Switch off**: A block can be switched off for a while instead of being deleted. What is inside it is left out too.
 - **When the screen changes**: A picture that you capture from now on is also found larger or smaller when a game grows with its window. One picture can have several looks. If the display scale changed, press *Test* and click the right place once. The new look is kept next to the old one.
 - **Values from the screen**: *Add a value* reads a number from 0 to 100: how full a bar is, where a color or a picture is, how much of a color there is, or where a small copy of a changing picture is (*live picture*: cut out of one place, searched in another). *Tie to a panel* makes an area move and grow with a panel of the game, at any window size. *Watch* shows what the app sees.
+- **Numbers**: *A number that is written there* reads digits, such as the amount of bait. Frame them, click their color, and type once what is written there, so that the app learns how these digits look. A digit that it does not know yet is shown as `?` and can be taught later. A digit that was typed wrong is replaced when you teach it again, and the app says so. It does not guess: while it cannot read a number, the value keeps the last one, and a check with a number that was never read is not met. Small, smooth letters can need to be taught more than once. Digits that touch each other cannot be read.
 - **Formulas**: Checks can use values, such as `bar < 30`. *Calculate or count* keeps numbers of its own (`count + 1`). There are `+ - * / % ^`, comparisons, `and` / `or` / `not`, `min max abs round floor ceil random clamp if`, and `seen(x)`, `age(x)`, `time`, `rounds`.
 - **Wait for one of several**: The first choice that is there decides what happens. Loops can have a time limit.
 - **Live control**: Looks again and again and holds or lets go of keys and mouse buttons. It never moves the mouse. *Keep on target* holds a key so that one value follows another and brakes in time, *Hold while* follows a formula, and *Let go at the right moment* releases a key when a bar gets to a level. In the background it made 30 to 40 looks a second on the PC it was tested on.
-- **Recorded runs**: With *Record runs* on, the pictures, values and keys of each run are kept on this PC (`recordings` folder next to the macros). You can play them, and read the values again with other settings. The app keeps the last 20, at most 1 GB, and those you mark.
+- **Alerts**: *Alert me* plays a sound and shows a text of your own in the floating panel, also over other windows. `{count}` in the text becomes the value. The app also tells you when a flow ends by itself. *Settings > Alerts* turns that and the sound off.
+- **Recorded runs**: *Keep pictures* decides what stays on this PC (`recordings` folder next to the macros). *When something goes wrong* saves only how the last 30 seconds looked before an error. *Of the whole run* saves the pictures, values and keys of all of it. The block *Save the last half minute* and the key `F9` save it at any moment of a run. You can play the pictures, and read the values again with other settings. The app keeps the last 20, at most 1 GB, and those you mark.
+- **Try the flow on these pictures**: Runs the whole flow as it is now on a recorded run, without the game and without pressing anything, and shows what it would press next to what was pressed then. The pictures show what the run did then. Once the flow does something else, what follows means little.
+- **Past runs**: One line for each run: how long it took, what it counted, and how it ended.
 - **Before each click** on a found picture it looks again, then moves the mouse and reads back where the pointer really is.
 - **Ways to stop**: `F8`, *Stop*, the `BOOT` button, and the board itself after 2 seconds without the app. Each flow also has a time limit. With the board and *This PC* it waits while another window is in front.
 - **If the board loses its power or Bluetooth** while it holds a key, it cannot release that key any more. The app then does it on this PC.
@@ -132,8 +138,8 @@ Off until you turn it on in *Settings*. Then an AI program on the same PC can co
    { "mcpServers": { "macro-control": { "type": "http", "url": "http://127.0.0.1:47800/mcp", "headers": { "Authorization": "Bearer <secret>" } } } }
    ```
    The address and the secret can also be copied one by one. There are shortcuts for programs that want it in another way: Claude Code (added with one press, or as a command), Antigravity (added with one press, for its app, its IDE and its command line) and Codex (lines for its `config.toml`).
-3. Press *Add the skill*. It puts a short guide on how to play with this app into `.agents/skills` of your user folder, and into `.claude/skills` if you have Claude Code. Programs that know [Agent Skills](https://agentskills.io) find it there. For any other one, *Save as a file*. Programs without skills get the same text from the tool `how_to`. Press it again after an update of the app.
-4. Start a new chat and tell the AI what you want. It can look at the window, build flows and macros, view recorded runs, try settings on old pictures, and simulate live control to find better numbers.
+3. Press *Add the skill*. It puts a short guide on how to play with this app into `.agents/skills` of your user folder, and into `.claude/skills` if you have Claude Code. Programs that know [Agent Skills](https://agentskills.io) find it there. For any other one, *Save as a file*. Programs without skills get the same text from the tool `how_to`. After an update the app tells you when that copy is from an older version, and *Update the skill* replaces it.
+4. Start a new chat and tell the AI what you want. It can look at the window, build flows and macros, view recorded runs, try settings or a whole flow on old pictures, teach the app digits, and simulate live control to find better numbers.
 
 - **It can play live or build a flow.** With `act` it does a few steps right now and gets a picture of how it looks afterwards, so it can go on step by step. An AI needs some seconds to think between two steps. A flow reacts at once, but only to what it was built for. The best way is to find the way live, then make a flow from it. While a flow runs for it, the AI gets a picture every few seconds and can stop the run when it goes wrong.
 - **You allow every run that presses something**, choose its mode, and it lasts at most 60 seconds. *Allow for 1 hour* asks only once: it counts for that window and that mode, a bar shows how long it still lasts, and it ends with `F8`, with *Ask again*, or when the app closes. With the real mouse the game comes back to the front by itself after you allowed it. `F8` stops it. Every one is recorded.
@@ -237,14 +243,14 @@ pio run --target upload
 
 ### Part 3: Compiling the C# Helpers (`FocusMonitor.exe`, `ScreenFinder.exe`, `VirtualBoard.exe`)
 
-The programs in `client/electron/bin` are pre-compiled and ready for use. `FocusMonitor` watches which window is in front, `ScreenFinder` finds pictures for flows, and `VirtualBoard` presses keys and moves the mouse in the modes without a board. The last two share `Win.cs` (windows) and `MuMu.cs` (the MuMu player). `Eyes.cs` (values), `Live.cs` (live control) and `Recorder.cs` belong to `ScreenFinder`. If you modify them, recompile them using the built-in Windows .NET C# compiler:
+The programs in `client/electron/bin` are pre-compiled and ready for use. `FocusMonitor` watches which window is in front, `ScreenFinder` finds pictures for flows, and `VirtualBoard` presses keys and moves the mouse in the modes without a board. The last two share `Win.cs` (windows) and `MuMu.cs` (the MuMu player). `Eyes.cs` (values), `Digits.cs` (numbers), `Live.cs` (live control) and `Recorder.cs` belong to `ScreenFinder`. If you modify them, recompile them using the built-in Windows .NET C# compiler:
 
 ```powershell
 cd client\electron\bin
 $csc = "C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
 $options = "-codepage:65001", "-unsafe", "-optimize+", "-platform:x64", "-target:winexe", "-r:System.Web.Extensions.dll"
 & $csc -target:winexe -out:FocusMonitor.exe FocusMonitor.cs
-& $csc $options -out:ScreenFinder.exe ScreenFinder.cs Eyes.cs Live.cs Recorder.cs Win.cs MuMu.cs
+& $csc $options -out:ScreenFinder.exe ScreenFinder.cs Eyes.cs Digits.cs Live.cs Recorder.cs Win.cs MuMu.cs
 & $csc $options -out:VirtualBoard.exe VirtualBoard.cs Win.cs MuMu.cs
 ```
 
@@ -304,6 +310,7 @@ It also releases everything and ends when its input is closed. More error codes:
 | **`F6`** | Toggle Run / Stop | Starts or stops the macro or flow that is chosen on the *Run* page, whichever page is open. |
 | **`F7`** | Toggle Pause / Resume | Pauses or resumes execution mid-loop. |
 | **`F8`** | Emergency Stop | Hard failsafe: immediately stops the macro or flow and releases all keys and mouse buttons. Also works while a macro or flow holds Ctrl, Alt, Shift or Win. |
+| **`F9`** | Save the Last Half Minute | Saves how the last 30 seconds looked. The app only takes this key while a flow runs. |
 | **`GPIO 0`** | Hardware Kill Switch | Physical `BOOT` button on ESP32 board for emergency stop. Only in the board mode. |
 | **`Ctrl +` / `Ctrl -` / `Ctrl 0`** | Display Size | Larger, smaller, back to 120%. Only while the app is in front. |
 
@@ -321,6 +328,7 @@ Macro Control Center/
 │   │   │   ├── FocusMonitor.exe          # Compiled binary
 │   │   │   ├── ScreenFinder.cs / .exe    # Finds pictures on the screen
 │   │   │   ├── Eyes.cs                   # Reads bars, positions and live pictures
+│   │   │   ├── Digits.cs                 # Learns and reads digits
 │   │   │   ├── Live.cs                   # Live control
 │   │   │   ├── Recorder.cs               # Pictures and values of a run
 │   │   │   ├── VirtualBoard.cs / .exe    # Keyboard and mouse without a board
@@ -344,7 +352,7 @@ Macro Control Center/
 │   │   └── icon.png                      # Web app icon
 │   ├── src/
 │   │   ├── components/                   # React Components (RunView, MacroEditor, FlowView, SettingsView, RunBar, OverlayHUD)
-│   │   ├── services/                     # SerialManager, input modes, FocusGuard, flow model and runner, formulas, recordings, AI tools, simulator, KeyCatalog, Storage, language
+│   │   ├── services/                     # SerialManager, input modes, FocusGuard, flow model and runner, trying a flow on a recording, past runs, alerts, formulas, AI tools, simulator, KeyCatalog, Storage, language
 │   │   ├── App.jsx                       # Main App Shell & State Router
 │   │   └── index.css                     # Colors and styles
 │   ├── scripts/ensure-electron.cjs       # Repairs an incomplete Electron install

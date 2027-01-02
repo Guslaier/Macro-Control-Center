@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Pause, Play, RotateCcw, Square, X } from 'lucide-react';
+import { Bell, Pause, Play, RotateCcw, Square, X } from 'lucide-react';
 import { serialManager } from '../services/serialManager.js';
 import { profileStorage } from '../services/profileStorage.js';
 import { flowStorage } from '../services/flowStorage.js';
@@ -34,12 +34,14 @@ export function OverlayHUD() {
   const [runningFlow, setRunningFlow] = useState(null); // as told by the main window
   const [idleFlow, setIdleFlow] = useState(getIdleFlow);
   const [mode, setMode] = useState(serialManager.mode);
+  const [alert, setAlert] = useState(null);
   useLanguage();
 
   useEffect(() => {
     const api = window.electronAPI;
     const showFocus = (focus) => { if (focus?.process) setFocusWindow(focus); };
     api?.getFocusedWindow().then(showFocus).catch(() => {});
+    api?.currentAlert?.().then((now) => { if (now) setAlert(now); }).catch(() => {});
     const unsubs = [
       serialManager.onTelemetry(setBoard),
       serialManager.onConnectionChange((connection) => setMode(connection.mode)),
@@ -51,6 +53,7 @@ export function OverlayHUD() {
         if (message?.type === 'guard') focusGuardService.setMirroredAutoPause(message.isAutoPaused);
         else if (message?.type === 'flow') setRunningFlow(message.flow);
         else if (message?.type === 'macro') setLiveMacro(message.macro);
+        else if (message?.type === 'alert') setAlert(message.alert);
       }),
       api?.onFocusChanged(showFocus)
     ];
@@ -73,6 +76,20 @@ export function OverlayHUD() {
 
   const modeText = <span id="hud-mode" className="ellipsis small muted">{t(modeInfo(mode).name)}{t(', your own mouse stays free')}</span>;
   const flow = runningFlow || (isActive ? null : idleFlow);
+  if (alert) {
+    const close = () => window.electronAPI?.closeAlert();
+    return (
+      <div id="hud-alert" role="alert" className={`hud alert ${alert.kind}`}>
+        <div className="hud-top">
+          <Bell size={14} />
+          <span className="hud-name ellipsis">{alert.title}</span>
+          {(runningFlow || isActive) && <button id="hud-stop" type="button" className="btn stop" onClick={stop}><Square size={11} fill="currentColor" /> {t('Stop')}</button>}
+          <button id="hud-alert-close" type="button" className="btn quiet icon" onClick={close} aria-label={t('Close')} title={t('Close')}><X size={14} /></button>
+        </div>
+        <p className="hud-alert-text">{alert.text}</p>
+      </div>
+    );
+  }
   if (flow) {
     const isFlowIdle = flow.mode === 'idle';
     const isFlowPaused = flow.mode === 'pause';

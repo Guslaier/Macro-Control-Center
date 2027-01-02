@@ -7,8 +7,8 @@ import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
 import { spawn } from 'node:child_process';
-import { GAME, PANEL, drawGame } from './helpers/screens.mjs';
-import { livePlan, normalizeFlow } from '../src/services/flowModel.js';
+import { GAME, PANEL, drawGame, drawWindow } from './helpers/screens.mjs';
+import { livePlan, normalizeFlow, withSigns } from '../src/services/flowModel.js';
 
 const { createRecordings } = createRequire(import.meta.url)('../electron/recordings.cjs');
 const EXE = path.join(import.meta.dirname, '../electron/bin/ScreenFinder.exe');
@@ -100,6 +100,29 @@ test('parts that are tied to a panel move and grow with it', { skip }, async () 
   await show({ hidden: true });
   const values = await read(sensorsAt(tied));
   assert.ok(!values.bar.seen && !values.mark.seen, 'nothing is read without the panel');
+  // There is none of a color in a panel that is gone. A place only keeps its last number.
+  assert.deepEqual([values.share.value, values.share.seen], [0, false]);
+  near({ mark: { ...values.mark, seen: true } }, { mark: 35 }, 1.5, 'the last');
+});
+
+test('a key that is held for a color is let go of when its panel closes', { skip }, async () => {
+  title = null; // the test before has just seen the other one in another size
+  await show({ bar: 60 });
+  const flow = normalizeFlow({
+    process: 'game', sensors: [{ kind: 'share', name: 'share', area: fixed(PANEL.bar), colors: [GAME.yellow] }],
+    blocks: [{ type: 'LIVE', maxMs: 6000, rules: [{ kind: 'when', key: 'D', on: 'share > 12', sure: 1 }] }]
+  });
+  events = [];
+  await ask('live', { process: 'game', plan: { ...livePlan(flow, flow.blocks[0]), sensors: sensorsAt(tied).slice(3) } });
+  const until = async (count) => { for (const end = performance.now() + 1500; presses().length < count && performance.now() < end;) await sleep(5); };
+  await until(1);
+  await show({ hidden: true });
+  const closedAt = performance.now();
+  await until(2);
+  const took = performance.now() - closedAt, done = presses();
+  await ask('live-stop', {});
+  assert.equal(done.length, 2, `${done}`);
+  assert.ok(took < 200, `let go after ${took.toFixed(0)} ms`);
 });
 
 test('a panel that is not there does not hold anything up, and is found in any size when it comes', { skip }, async () => {
@@ -148,6 +171,106 @@ test('a picture in a part of the window has a position too', { skip }, async () 
     await show({ mark, box: 5 });
     near(await read([{ name: 'mark', kind: 'picture', dir: 'up', area: fixed(PANEL.column), looks, min: 0.8 }]), { mark }, 2, 'picture');
   }
+});
+
+// Digits as games draw them: 5 pixels wide, white with a dark shadow. The 4 and the 9 only differ by the gap at the top.
+const FONT = {
+  0: '11111 1...1 1...1 1...1 1...1 1...1 1...1 11111', 1: '..1.. .11.. ..1.. ..1.. ..1.. ..1.. ..1.. .111.', 2: '11111 ....1 ....1 11111 1.... 1.... 1.... 11111',
+  3: '11111 ....1 ....1 .1111 ....1 ....1 ....1 11111', 4: '1...1 1...1 1...1 11111 ....1 ....1 ....1 ....1', 5: '11111 1.... 1.... 11111 ....1 ....1 ....1 11111',
+  6: '11111 1.... 1.... 11111 1...1 1...1 1...1 11111', 7: '11111 ....1 ....1 ....1 ....1 ....1 ....1 ....1', 8: '11111 1...1 1...1 11111 1...1 1...1 1...1 11111',
+  9: '11111 1...1 1...1 11111 ....1 ....1 ....1 ....1', x: '..... ..... ..... 1...1 .1.1. ..1.. .1.1. 1...1', ',': '. . . . . . 1 1', '.': '. . . . . . . 1', ':': '. . 1 . . 1 . .', '-': '... ... ... 111 ... ... ... ...', K: '1..1. 1.1.. 11... 11... 1.1.. 1.1.. 1..1. 1..1.'
+};
+function write(text, { scale = 1, on = [90, 70, 50], ink = [252, 252, 252] } = {}) {
+  const c = drawWindow();
+  c.rect(300, 200, 200, 60, on);
+  for (const [color, d] of [[on.map((v) => v >> 2), scale], [ink, 0]]) {
+    let x = 310;
+    for (const sign of text) {
+      const rows = FONT[sign].split(' ');
+      rows.forEach((row, j) => [...row].forEach((dot, i) => { if (dot === '1') c.rect(x + i * scale + d, 210 + j * scale + d, scale, scale, color); }));
+      x += (rows[0].length + 2) * scale;
+    }
+  }
+  return ask('test-frame', { file: save(c) });
+}
+const amount = (signs = []) => ({ name: 'n', kind: 'number', area: { x: 305 / W, y: 205 / H, w: 190 / W, h: 50 / H }, colors: [[252, 252, 252]], tolerance: 50, signs });
+const readNumber = async (signs) => (await ask('read', { process: 'game', sensors: [amount(signs)] })).n;
+async function teach(signs, says) {
+  const r = await ask('learn', { process: 'game', sensors: [amount(signs)], says });
+  signs.push(...r.signs);
+  return r;
+}
+
+test('a number is read once its digits were learned, and never guessed', { skip }, async () => {
+  const signs = [];
+  await write('x290');
+  assert.deepEqual([(await readNumber(signs)).value, (await readNumber(signs)).text], [null, '????']);
+  const first = await teach(signs, 'x290');
+  assert.deepEqual([first.count, first.signs.map((s) => s.text).join('')], [4, 'x290']);
+  let n = await readNumber(signs);
+  assert.deepEqual([n.value, n.seen, n.text], [290, true, 'x290']);
+  assert.ok(Math.abs(n.hit.x - 310) <= 1 && Math.abs(n.hit.h - 8) <= 1);
+  await write('x204');
+  n = await readNumber(signs);
+  assert.deepEqual([n.value, n.seen, n.text], [290, false, 'x20?'], 'a 4 that was never learned is no 9, and the last number stays');
+  await write('x1345678');
+  await teach(signs, 'x1345678');
+  for (const text of ['0', '7', '299', '204', '1849', '50607']) {
+    await write(text);
+    assert.equal((await readNumber(signs)).value, Number(text));
+  }
+  await write('298', { scale: 3 });
+  assert.equal((await readNumber(signs)).value, 298, 'larger');
+  await write('298', { on: [250, 250, 250] });
+  assert.deepEqual([(await readNumber(signs)).seen, (await readNumber(signs)).text], [false, ''], 'white on white');
+  assert.deepEqual(await teach(signs, '12'), { count: 0, signs: [], wrong: [] });
+});
+
+test('a digit that was taught as another one is corrected, and not lost', { skip }, async () => {
+  const signs = [];
+  await write('293');
+  await teach(signs, '294'); // it was still 294 when somebody looked
+  assert.equal((await readNumber(signs)).text, '294');
+  const r = await teach(signs, '293');
+  assert.deepEqual([r.signs.map((s) => s.text), r.wrong.map((w) => [w.text, w.was])], [['3'], [['3', '4']]]);
+  const right = withSigns(amount(signs.slice(0, 3)), r.signs, r.wrong).signs;
+  assert.deepEqual(right.map((s) => s.text).join(''), '293');
+  assert.equal((await readNumber(right)).value, 293);
+  await write('294');
+  assert.equal((await readNumber(right)).text, '29?');
+  await write('299');
+  const two = await teach([], '298');
+  assert.deepEqual([two.signs, two.alike], [[], '98'], 'one picture can not have two names for the same sign');
+  const { learned, image } = await ask('learn', { process: 'game', sensors: [amount(right)], says: '299', withImage: true });
+  assert.equal(learned.count, 3);
+  assert.match(image, /^\/9j\//, 'with the picture that it learned from');
+});
+
+test('thousands, decimals, units, times and minus', { skip }, async () => {
+  const signs = [];
+  for (const text of ['0123456789', '1,', '1.', '1:1', '1-', '1K']) { await write(text); await teach(signs, text); }
+  for (const [text, value] of [['1,250', 1250], ['3.5', 3.5], ['1.5K', 1500], ['1:05', 65], ['1:02:03', 3723], ['-12', -12], ['12-20', 12]]) {
+    await write(text);
+    assert.equal((await readNumber(signs)).value, value, text);
+  }
+});
+
+test('live control holds nothing for a number that was never read', { skip }, async () => {
+  const signs = [];
+  await write('27');
+  await teach(signs, '27');
+  await write('35'); // not known
+  const flow = normalizeFlow({ process: 'game', sensors: [{ ...amount(signs), id: 'r1' }], blocks: [{ type: 'LIVE', maxMs: 900, until: 'n = 0', sure: 1, rules: [{ kind: 'when', key: 'A', on: 'n < 30' }] }] });
+  events = [];
+  await ask('live', { process: 'game', plan: livePlan(flow, flow.blocks[0]), isDry: false });
+  let s;
+  do { await sleep(40); s = await ask('live-state', {}); } while (!s.isOver);
+  assert.deepEqual([s.why, events.filter((e) => e.ev === 'do').length], ['time', 0]);
+  await write('27');
+  events = [];
+  await ask('live', { process: 'game', plan: livePlan(flow, flow.blocks[0]), isDry: false });
+  do { await sleep(40); s = await ask('live-state', {}); } while (!s.isOver);
+  assert.deepEqual(events.filter((e) => e.ev === 'do').map((e) => e.verb), ['KDOWN', 'KUP']);
 });
 
 test('recorded pictures are read like the window itself', { skip }, async () => {
@@ -270,6 +393,47 @@ for (const [pc, delay] of [['', 0], [', also on a slow PC', 55]]) test(`a bar th
 });
 
 // --- Recordings ---
+test('only the last seconds are kept in memory, until something goes wrong', { skip }, async () => {
+  const folder = path.join(dir, 'clips');
+  const recordings = createRecordings({ dir: folder, ask });
+  const bar = sensorsAt(fixed).find((s) => s.name === 'bar');
+  await show({ bar: 10 });
+  assert.deepEqual(await recordings.start({ process: 'game' }, { mode: 'board', flow: { id: 'f1', name: 'Test' }, isLookBack: true }), { id: null });
+  recordings.event({ type: 'do', text: 'before' });
+  for (const n of [20, 35, 50, 65]) {
+    await show({ bar: n });
+    await ask('read', { process: 'game', sensors: [bar] });
+    await sleep(300);
+  }
+  assert.deepEqual(fs.readdirSync(folder), [], 'nothing is written yet');
+  const [first, same] = await Promise.all([recordings.clip({ why: 'missed it' }), recordings.clip({ why: 'again' })]);
+  assert.ok(first.isNew && !same.isNew && first.id === same.id, 'twice at once is one clip');
+  const { meta, pictures, values, events: log } = recordings.get(first.id);
+  assert.deepEqual([meta.kind, meta.result, meta.flow.id, meta.pictures], ['clip', 'missed it', 'f1', pictures.length]);
+  assert.ok(pictures.length >= 3, `${pictures.length} pictures`); // a busy PC leaves one out
+  assert.ok(fs.statSync(recordings.pictureFile(first.id, pictures[0])).size > 1000);
+  assert.equal(values.length, 4);
+  assert.ok(Math.abs(values[3].v.bar - 65) < 1.5 && values[3].t <= meta.endedAt - meta.startedAt);
+  assert.deepEqual(log.map((e) => e.text), ['before', 'missed it']);
+  await recordings.stop({ result: 'Finished.' });
+  assert.equal(recordings.list().length, 1, 'the run itself is not kept');
+  // In a run that is recorded anyway it is only a mark
+  const { id } = await recordings.start({ process: 'game' }, { mode: 'board', flow: null });
+  assert.deepEqual(await recordings.clip({ why: 'here' }), { id, isNew: false });
+  await recordings.stop({});
+  assert.ok(recordings.get(id).events.some((e) => e.type === 'mark' && e.text === 'here'));
+  // Many clips do not push out whole runs
+  for (let i = 0; i < 30; i++) {
+    const old = path.join(folder, `20200101-0000${String(i).padStart(2, '0')}`);
+    fs.mkdirSync(old);
+    fs.writeFileSync(path.join(old, 'meta.json'), JSON.stringify({ id: path.basename(old), bytes: 10, kind: i < 25 ? 'clip' : undefined }));
+  }
+  await recordings.start({ process: 'game' }, { mode: 'board', flow: null });
+  await recordings.stop({});
+  const left = recordings.list();
+  assert.deepEqual([left.filter((r) => r.kind === 'clip').length, left.filter((r) => r.kind !== 'clip').length], [20, 7]);
+});
+
 test('a run is recorded with pictures, values and what it did, and old ones are cleaned up', { skip }, async () => {
   const folder = path.join(dir, 'recordings');
   const recordings = createRecordings({ dir: folder, ask });

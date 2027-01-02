@@ -42,6 +42,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
   toggleOverlay: () => ipcRenderer.invoke('overlay:toggle'),
   sendOverlayCommand: (cmd) => ipcRenderer.invoke('overlay:send-command', cmd),
   onOverlayCommand: subscribe('overlay:command'),
+  showAlert: (alert) => ipcRenderer.invoke('alert:show', alert),
+  currentAlert: () => ipcRenderer.invoke('alert:current'),
+  closeAlert: () => ipcRenderer.invoke('alert:close'),
 
   // Foreground window monitoring
   getFocusedWindow: () => ipcRenderer.invoke('focus:get'),
@@ -56,7 +59,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   // Flows. Every call answers { ok, result } or { ok: false, code, error }.
   flow: Object.fromEntries(
     ['capture', 'pick-area', 'pick-point', 'pick-sensor', 'test', 'find', 'front', 'to-front', 'cursor', 'at', 'place', 'picture', 'export-pictures', 'import-pictures', 'clean-pictures', 'set-running', 'compare', 'note',
-      'read', 'watch', 'health', 'live', 'live-state', 'live-stop', 'rec-start', 'rec-event', 'rec-stop', 'rec-list', 'rec-get', 'rec-picture', 'rec-keep', 'rec-remove', 'rec-measure', 'rec-sheet', 'make-picture', 'colors']
+      'read', 'watch', 'learn', 'health', 'live', 'live-state', 'live-stop', 'rec-start', 'rec-clip', 'rec-event', 'rec-stop', 'rec-list', 'rec-get', 'rec-picture', 'rec-keep', 'rec-remove', 'rec-measure', 'rec-sheet', 'make-picture', 'colors']
       .map((name) => [name.replace(/-(.)/g, (_, c) => c.toUpperCase()), (query) => ipcRenderer.invoke(`flow:${name}`, query)])
   ),
 
@@ -69,6 +72,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
     connectAntigravity: () => ipcRenderer.invoke('mcp:connect-antigravity'),
     skill: () => ipcRenderer.invoke('mcp:skill'),
     addSkill: () => ipcRenderer.invoke('mcp:add-skill'),
+    skillState: () => ipcRenderer.invoke('mcp:skill-state'),
     answer: (id, answer) => ipcRenderer.invoke('mcp:answer', id, answer),
     callForUser: () => ipcRenderer.invoke('mcp:call-for-user'),
     onStatus: subscribe('mcp:status'),

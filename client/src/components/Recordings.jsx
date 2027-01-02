@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Bot, ChevronLeft, ChevronRight, Pause, Pin, PinOff, Play, RefreshCw, Trash2, X } from 'lucide-react';
-import { sensorProblem, toSensors } from '../services/flowModel.js';
+import { Bot, Camera, ChevronLeft, ChevronRight, Eye, Pause, Pin, PinOff, Play, RefreshCw, Trash2, X } from 'lucide-react';
+import { analyzeFlow, counterNames, sensorProblem, toSensors } from '../services/flowModel.js';
+import { tryOnRecording } from '../services/replay.js';
 import { showValue } from '../services/formula.js';
 import { modeInfo } from '../services/inputMode.js';
 import { ask } from '../services/liveControl.js';
@@ -22,9 +23,14 @@ const tryAsk = async (...args) => {
 
 const yOf = (v) => LANE.top + (1 - Math.max(0, Math.min(100, v)) / 100) * (LANE.h - LANE.top - LANE.bottom);
 
-/** One value over time. Everything that is read is 0 to 100, so all lanes have the same scale. */
-function Lane({ name, points, again, end, at, onSeek, onHover }) {
-  const draw = (list) => stretches(list).map((part) => part.map((p, i) => `${i ? 'L' : 'M'}${((p.t / end) * LANE.w).toFixed(1)} ${yOf(p.v).toFixed(1)}`).join('') + (part.length === 1 ? 'h3' : '')).join('');
+/** One value over time. What is read is 0 to 100, so the lanes have the same scale. Only a number has its own. */
+function Lane({ name, points, again, end, at, onSeek, onHover, isNumber = false }) {
+  const [low, high] = useMemo(() => {
+    const all = isNumber ? [...(points || []), ...(again || [])].map((p) => p.v).filter((v) => v !== null) : [];
+    return all.length ? [Math.min(...all), Math.max(...all)] : [0, 100];
+  }, [points, again, isNumber]);
+  const yOfValue = (v) => yOf(isNumber ? (high > low ? ((v - low) / (high - low)) * 100 : 50) : v);
+  const draw = (list) => stretches(list).map((part) => part.map((p, i) => `${i ? 'L' : 'M'}${((p.t / end) * LANE.w).toFixed(1)} ${yOfValue(p.v).toFixed(1)}`).join('') + (part.length === 1 ? 'h3' : '')).join('');
   const line = useMemo(() => draw(points || []), [points, end]);
   const second = useMemo(() => draw(again || []), [again, end]);
   const now = points && lastBefore(points, at);
@@ -63,8 +69,21 @@ function HeldLane({ name, spans, end, at }) {
   );
 }
 
+/** The moments at which something was pressed */
+function PressLane({ name, presses, end, at, onSeek, isNew = false }) {
+  return (
+    <div className={`rec-lane presses ${isNew ? 'again' : ''}`} data-lane={isNew ? 'would' : 'did'} data-count={presses.length}>
+      <span className="rec-lane-name"><span className="ellipsis">{name}</span> <b className="num">{presses.length}</b></span>
+      <svg viewBox={`0 0 ${LANE.w} 12`} preserveAspectRatio="none" role="img" aria-label={name}>
+        {presses.map((p, i) => <rect key={i} x={(p.t / end) * LANE.w} y="1" width="4" height="10" onClick={() => onSeek(p.t)}><title>{`${seconds(p.t)} ${p.text}`}</title></rect>)}
+        <line className="playhead" x1={(at / end) * LANE.w} x2={(at / end) * LANE.w} y1="0" y2="12" />
+      </svg>
+    </div>
+  );
+}
+
 /** One recorded run: its pictures, values and events, and what the flow would read from them now */
-function Recording({ id, flow, onClose }) {
+function Recording({ id, flow, profiles, onClose }) {
   const [data, setData] = useState(null);
   const [at, setAt] = useState(0);
   const [hoverAt, setHoverAt] = useState(null);
@@ -72,6 +91,8 @@ function Recording({ id, flow, onClose }) {
   const [image, setImage] = useState(null);
   const [again, setAgain] = useState(null);      // { rows: Map(ms -> values) } read with today's settings
   const [progress, setProgress] = useState(null);
+  const [tried, setTried] = useState(null);      // what the flow as it is now would have done
+  const [tryProgress, setTryProgress] = useState(null);
   const images = useRef(new Map());
   const isOpen = useRef(true);
   useLanguage();
@@ -141,6 +162,27 @@ function Recording({ id, flow, onClose }) {
     setProgress(null);
     setAgain(rows.size ? rows : null);
   };
+  const tryFlow = async () => {
+    const problem = analyzeFlow(flow, { profiles, mode: meta.mode })[0];
+    if (problem) {
+      toast('error', problem.text);
+      return;
+    }
+    setTryProgress(0);
+    try {
+      const [size] = await ask('recMeasure', { id, pictures: [pictures[0]], sensors: [] });
+      const result = await tryOnRecording(flow, { pictures, events, values: data.values, recordedFlow: meta.flow, size }, {
+        profiles,
+        measure: (part, sensors, checks) => ask('recMeasure', { id, pictures: part, sensors, checks }),
+        isOver: () => !isOpen.current,
+        onProgress: (share) => { if (isOpen.current) setTryProgress(Math.round(share * 100)); }
+      });
+      if (isOpen.current) setTried(result);
+    } catch (err) {
+      if (isOpen.current) toast('error', err.message);
+    }
+    if (isOpen.current) setTryProgress(null);
+  };
   const shownAgain = again?.get(shownMs);
   const names = [...new Set([...lines.keys(), ...linesAgain.keys()])];
   const time = hoverAt ?? at;
@@ -161,18 +203,30 @@ function Recording({ id, flow, onClose }) {
         <button id="btn-rec-close" type="button" className="btn quiet icon" onClick={onClose} aria-label={t('Close')} title={t('Close')}><X size={15} /></button>
       </div>
 
-      {(names.length > 0 || flow.sensors.length > 0) && (
+      {(names.length > 0 || flow.sensors.length > 0 || pictures.length > 0) && (
         <div className="rec-tools">
           {linesAgain.size > 0 && <span className="rec-legend small"><span><i className="was" /> {t('during the run')}</span><span><i className="is" /> {t('read again')}</span></span>}
           <span className="spacer" />
+          {pictures.length > 0 && <button id="btn-rec-try" type="button" className="btn" disabled={tryProgress !== null} onClick={tryFlow} title={t('Shows what the flow, as it is now, would have done with these pictures. Nothing is pressed.')}><Eye size={13} /> {tryProgress === null ? t('Try the flow on these pictures') : `${tryProgress}%`}</button>}
           {flow.sensors.length > 0 && pictures.length > 0 && <button id="btn-rec-again" type="button" className="btn" disabled={progress !== null} onClick={readAgain} title={t('Reads these pictures once more with the values as they are set up now')}><RefreshCw size={13} className={progress === null ? '' : 'spin'} /> {progress === null ? t('Read again with the present settings') : `${progress}%`}</button>}
         </div>
       )}
       <div className="rec-lanes">
-        {names.map((name) => <Lane key={name} name={name} points={lines.get(name)} again={linesAgain.get(name)} end={end} at={time} onSeek={seek} onHover={setHoverAt} />)}
+        {tried && <PressLane name={t('pressed then')} presses={tried.recorded} end={end} at={time} onSeek={seek} />}
+        {tried && <PressLane name={t('would press now')} presses={tried.presses} end={end} at={time} onSeek={seek} isNew />}
+        {names.map((name) => <Lane key={name} name={name} isNumber={[...flow.sensors, ...(meta.flow?.sensors || [])].some((s) => s.name === name && s.kind === 'number')} points={lines.get(name)} again={linesAgain.get(name)} end={end} at={time} onSeek={seek} onHover={setHoverAt} />)}
         {[...held].map(([code, spans]) => <HeldLane key={code} name={heldName(code)} spans={spans} end={end} at={time} />)}
       </div>
 
+      {tried && (
+        <div id="rec-tried" className="rec-tried">
+          <p className="small"><strong>{t('The flow as it is now')}</strong> {tried.text} {Object.entries(tried.values).filter(([name]) => counterNames(flow).includes(name)).map(([name, v]) => `${name} = ${showValue(v)}`).join(', ')}</p>
+          <p className="small muted">{t('The pictures show what the run did then. Once the flow does something else, what follows means little.')}</p>
+          <div className="log-lines rec-events">
+            {tried.lines.map((e, i) => <button key={i} type="button" className={`flow-line ${e.type}`} onClick={() => seek(e.t)}><span className="time">{seconds(e.t)}</span><span>{e.text}</span></button>)}
+          </div>
+        </div>
+      )}
       {events.length > 0 && (
         <div className="log-lines rec-events">
           {events.map((e, i) => (
@@ -210,13 +264,13 @@ function Marks({ values, image }) {
 const when = (ms) => new Date(ms).toLocaleString(undefined, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', second: '2-digit' });
 
 /** The recorded runs of this flow, newest first */
-export function Recordings({ flow, isRunning }) {
+export function Recordings({ flow, profiles, isRunning, clips = 0 }) {
   const [list, setList] = useState([]);
   const [openId, setOpenId] = useState(null);
   const refresh = async () => setList(((await tryAsk('recList')) || []).filter((r) => r.flowId === flow.id && !r.isRunning));
   useEffect(() => {
-    if (!isRunning) refresh();
-  }, [flow.id, isRunning]);
+    if (!isRunning || clips) refresh();
+  }, [flow.id, isRunning, clips]);
   useEffect(() => { setOpenId(null); }, [flow.id]);
   if (list.length === 0) return null;
 
@@ -235,6 +289,7 @@ export function Recordings({ flow, isRunning }) {
         <React.Fragment key={r.id}>
           <div className={`macro-row rec-row ${openId === r.id ? 'selected' : ''}`} data-recording={r.id}>
             <button type="button" className="macro-pick" aria-expanded={openId === r.id} onClick={() => setOpenId(openId === r.id ? null : r.id)}>
+              {r.kind === 'clip' && <Camera size={14} className="flow-icon" aria-label={t('The last half minute')} />}
               {r.by === 'ai' && <Bot size={14} className="flow-icon" aria-label={t('Started by the AI')} />}
               <span className="macro-name num">{when(r.startedAt)}</span>
               <span className={`small ellipsis ${r.isOk === false ? 'bad' : 'muted'}`}>{r.result}</span>
@@ -243,7 +298,7 @@ export function Recordings({ flow, isRunning }) {
             <button type="button" className={`btn quiet icon ${r.isKept ? 'on' : ''}`} data-action="keep" aria-pressed={!!r.isKept} onClick={() => keep(r)} title={r.isKept ? t('Kept. Press to let it be deleted again.') : t('Keep this one')} aria-label={r.isKept ? t('Kept. Press to let it be deleted again.') : t('Keep this one')}>{r.isKept ? <PinOff size={13} /> : <Pin size={13} />}</button>
             <button type="button" className="btn quiet icon" data-action="delete" onClick={() => remove(r)} title={t('Delete')} aria-label={t('Delete this recording')}><Trash2 size={13} /></button>
           </div>
-          {openId === r.id && <Recording id={r.id} flow={flow} onClose={() => setOpenId(null)} />}
+          {openId === r.id && <Recording id={r.id} flow={flow} profiles={profiles} onClose={() => setOpenId(null)} />}
         </React.Fragment>
       ))}
     </section>

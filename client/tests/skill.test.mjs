@@ -7,7 +7,7 @@ import path from 'node:path';
 import { createRequire } from 'node:module';
 
 const require = createRequire(import.meta.url);
-const { addSkill, SKILL } = require('../electron/skill.cjs');
+const { addSkill, skillState, SKILL } = require('../electron/skill.cjs');
 const { GUIDE, INSTRUCTIONS, TOOLS } = require('../electron/mcpTools.cjs');
 const inHome = (run) => {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'skill-'));
@@ -30,6 +30,7 @@ test('programs without skills get the same text from how_to', () => {
 
 test('it only names tools that exist, and no company', () => {
   const names = new Set(TOOLS.map((tool) => tool.name));
+  for (const [, name] of SKILL.matchAll(/"([a-z]+_[a-z_]+)"/g)) assert.ok(names.has(name) || ['made_by'].includes(name), `there is no tool ${name}`);
   for (const name of ['status', 'look', 'act', 'test_input', 'focus', 'how_to']) assert.ok(names.has(name) && SKILL.includes(`"${name}"`), name);
   assert.doesNotMatch(SKILL.replace(/^---[\s\S]*?\n---\n/, ''), /claude|codex|openai|anthropic|gemini/i);
 });
@@ -44,6 +45,23 @@ test('it goes to the common folder, and to the one of Claude Code only when that
     assert.equal(addSkill({ USERPROFILE: home }).folders.length, 2);
     assert.equal(fs.readFileSync(file('.agents'), 'utf8'), SKILL, 'an older one is replaced');
     assert.equal(fs.readFileSync(file('.claude'), 'utf8'), SKILL);
+  });
+});
+
+test('an older one is noticed, and only looked at', () => {
+  inHome((home, file) => {
+    const env = { USERPROFILE: home };
+    assert.deepEqual(skillState(env), { isThere: false, isOld: false });
+    addSkill(env);
+    assert.deepEqual(skillState(env), { isThere: true, isOld: false });
+    fs.writeFileSync(file('.agents'), SKILL.replace(/\n/g, '\r\n'));
+    assert.equal(skillState(env).isOld, false, 'other line ends are not another text');
+    const older = SKILL.replace('Playing', 'Older');
+    fs.writeFileSync(file('.agents'), older);
+    assert.deepEqual(skillState(env), { isThere: true, isOld: true });
+    assert.equal(fs.readFileSync(file('.agents'), 'utf8'), older);
+    fs.writeFileSync(file('.agents'), 'mine');
+    assert.deepEqual(skillState(env), { isThere: false, isOld: false }, 'one of somebody else is none of ours');
   });
 });
 

@@ -6,14 +6,17 @@ const SHORTCUTS_STORAGE_KEY = 'macro_control_global_shortcuts';
 export const DEFAULT_SHORTCUTS = {
   toggleRun: 'F6',
   togglePause: 'F7',
-  emergencyStop: 'F8'
+  emergencyStop: 'F8',
+  saveClip: 'F9'
 };
 
 export const SHORTCUT_LABELS = {
   toggleRun: 'Start or stop',
   togglePause: 'Pause or resume',
-  emergencyStop: 'Emergency stop'
+  emergencyStop: 'Emergency stop',
+  saveClip: 'Save the last half minute'
 };
+const SPARE_KEYS = ['F9', 'F10', 'F11', 'Ctrl+F9']; // for a hotkey that is new and whose key the user gave to another one
 
 // KeyboardEvent.code -> the key name Electron expects. Uses physical keys, so shortcuts can be
 // set with a Thai layout active.
@@ -66,6 +69,7 @@ class ShortcutSettings {
     const merged = { ...DEFAULT_SHORTCUTS };
     for (const name of Object.keys(DEFAULT_SHORTCUTS)) {
       if (saved && typeof saved[name] === 'string' && saved[name]) merged[name] = saved[name];
+      else merged[name] = [merged[name], ...SPARE_KEYS].find((key) => !Object.values(saved || {}).includes(key)) || merged[name];
     }
     return merged;
   }

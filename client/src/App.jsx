@@ -11,6 +11,7 @@ import { useFlows } from './hooks/useFlows.js';
 import { useRunSession } from './hooks/useRunSession.js';
 import { serialManager } from './services/serialManager.js';
 import { BACKUP_TYPE, downloadJson, profileStorage } from './services/profileStorage.js';
+import { showAlert } from './services/alerts.js';
 import { flowControl, modeOf } from './services/flowControl.js';
 import { macroControl } from './services/macroControl.js';
 import { flowStorage } from './services/flowStorage.js';
@@ -20,6 +21,7 @@ import { shortcutSettings, shortcutFromEvent } from './services/shortcutSettings
 import { focusGuardService } from './services/focusGuardService.js';
 import { isHiddenMode, modeInfo } from './services/inputMode.js';
 import { AiHost } from './components/AiHost';
+import { SkillNotice } from './components/AiSettings';
 import { aiRun } from './services/aiTools.js';
 import { storage } from './services/storage.js';
 import { askConfirm, toast } from './services/uiBus.js';
@@ -320,6 +322,12 @@ export function App() {
     };
   }, []);
 
+  /** Something just went wrong, and the user wants to see it afterwards */
+  const handleSaveClip = useCallback(async () => {
+    const { isActive, name } = flowControl.state;
+    if (isActive && (await flowControl.clip(t('Saved with the hotkey')))) showAlert({ title: name, text: t('The last half minute is saved. It is on the Flow page, under "Recorded runs".'), hasSound: false });
+  }, []);
+
   // --- Global hotkeys and HUD buttons ---
   useEffect(() => {
     if (!api?.onShortcut) return undefined;
@@ -328,6 +336,7 @@ export function App() {
       if (action === 'TOGGLE_RUN') handleToggleRun();
       else if (action === 'TOGGLE_PAUSE') handleTogglePause();
       else if (action === 'EMERGENCY_STOP') handleStop();
+      else if (action === 'SAVE_CLIP') handleSaveClip();
     });
     const unsubOverlay = api.onOverlayCommand((cmd) => {
       if (cmd === 'PAUSE') handlePause();
@@ -359,7 +368,8 @@ export function App() {
       const run = {
         [shortcuts.toggleRun]: handleToggleRun,
         [shortcuts.togglePause]: handleTogglePause,
-        [shortcuts.emergencyStop]: handleStop
+        [shortcuts.emergencyStop]: handleStop,
+        [shortcuts.saveClip]: handleSaveClip
       }[pressed];
       if (!run) return;
       e.preventDefault();
@@ -565,6 +575,7 @@ export function App() {
     <div className="app-shell">
       <TitleBar currentTab={currentTab} onSelectTab={setCurrentTab} connection={connection} telemetry={telemetry} hasUnsavedEdits={hasUnsavedEdits} />
 
+      <SkillNotice />
       <main className="app-main">
         {currentTab === 'dashboard' && (
           <RunView

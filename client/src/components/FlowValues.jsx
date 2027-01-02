@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { AlertTriangle, Crosshair, Gauge, Image, Percent, Plus, ScanEye, SlidersHorizontal, Trash2 } from 'lucide-react';
-import { MAX_SENSORS, freeName, normalizeSensor, renameSensor, sensorProblem, setNames, toSensors } from '../services/flowModel.js';
+import { AlertTriangle, Crosshair, Gauge, Hash, Image, Percent, Plus, ScanEye, SlidersHorizontal, Trash2 } from 'lucide-react';
+import { COLOR_KINDS, MAX_SENSORS, digitsOf, freeName, normalizeSensor, renameSensor, sensorProblem, setNames, toSensors, withSigns } from '../services/flowModel.js';
 import { showValue } from '../services/formula.js';
 import { NumberField } from './NumberField';
 import { Menu } from './ui';
@@ -10,6 +10,7 @@ const KINDS = {
   bar: { name: 'How full a bar is', Icon: Gauge, first: 'bar' },
   spot: { name: 'Where a color is', Icon: Crosshair, first: 'spot' },
   share: { name: 'How much of a color', Icon: Percent, first: 'color' },
+  number: { name: 'A number that is written there', Icon: Hash, first: 'number' },
   picture: { name: 'Where a picture is', Icon: Image, first: 'picture' },
   copy: { name: 'Where a live picture is', Icon: ScanEye, first: 'target' }
 };
@@ -87,12 +88,42 @@ function LiveView({ flow, mode, isLiveControl, onValues }) {
   );
 }
 
-function ValueRow({ flow, sensor, now, edit, onSetUp, isLocked }) {
+/** More digits for a number, from what the window shows right now */
+function Teach({ flow, mode, sensor, set, now }) {
+  const [says, setSays] = useState('');
+  const [answer, setAnswer] = useState(null); // { isGood, text }
+  const { known, missing } = digitsOf(sensor);
+  const learn = async () => {
+    const text = says.replace(/\s/g, '');
+    if (!text) return;
+    const r = await api.learn({ process: flow.process, mode, sensor: toSensors(flow, [sensor.name])[0], says: text });
+    if (!r.ok) setAnswer({ text: r.error });
+    else if (r.result.count !== [...text].length) setAnswer({ text: t('It sees {0} signs here, and you typed {1}. Change the frame, the color or the difference.', r.result.count, [...text].length) });
+    else if (r.result.alike) setAnswer({ text: t('Two signs look the same here, but you typed {0} and {1}.', ...r.result.alike) });
+    else {
+      const { signs, wrong } = r.result;
+      set({ signs: withSigns(sensor, signs, wrong).signs });
+      setSays('');
+      setAnswer({ isGood: true, text: wrong.length ? t('Learned {0}. It looks the same as what it knew as {1}, so that is forgotten.', wrong[0].text, wrong[0].was) : signs.length ? t('Learned.') : t('It knew these already.') });
+    }
+  };
+  return (
+    <div className="value-teach">
+      <label className="field-inline">{t('It says now')} <input type="text" data-field="says" maxLength={24} spellCheck={false} value={says} onChange={(e) => setSays(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') learn(); }} style={{ width: 90 }} /></label>
+      <button type="button" className="btn" data-action="learn" disabled={!says.trim()} onClick={learn}>{t('Learn')}</button>
+      <span className="small muted">{known ? t('Knows {0}.', [...known].join(' ')) : ''} {missing ? t('Not seen yet: {0}.', [...missing].join(' ')) : ''} {now?.text?.includes('?') ? t('Reads {0} right now.', now.text) : ''}</span>
+      {answer && <span className={`small ${answer.isGood ? 'good-text' : 'error-text'}`} role="status">{answer.text}</span>}
+    </div>
+  );
+}
+
+function ValueRow({ flow, mode, sensor, now, edit, onSetUp, isLocked }) {
   const [isOpen, setIsOpen] = useState(false);
   const set = (fields, group) => edit((f) => ({ ...f, sensors: f.sensors.map((s) => (s.id === sensor.id ? { ...s, ...fields } : s)) }), group);
   const { name: kindName, Icon } = KINDS[sensor.kind];
   const problem = sensorProblem(flow, sensor);
-  const hasColors = ['bar', 'spot', 'share'].includes(sensor.kind);
+  const hasColors = COLOR_KINDS.includes(sensor.kind);
+  const isNumber = sensor.kind === 'number';
   return (
     <div className={`value-row ${problem ? 'has-problem' : ''}`} data-value={sensor.name}>
       <div className="value-main">
@@ -100,14 +131,14 @@ function ValueRow({ flow, sensor, now, edit, onSetUp, isLocked }) {
         <NameField value={sensor.name} onCommit={(name) => edit((f) => renameSensor(f, sensor.id, name))} disabled={isLocked} aria-label={t('Name of the value')} title={t('The name formulas use')} />
         <span className="value-kind small muted ellipsis">{t(kindName)}</span>
         <span className="value-colors">{sensor.colors.map((c, i) => <i key={i} style={{ background: `rgb(${c.join(' ')})` }} />)}</span>
-        <ValueNow now={now} />
+        <ValueNow now={now} isNumber={isNumber} />
         <button type="button" className={`btn ${problem ? 'primary' : ''}`} data-action="set-up" disabled={isLocked} onClick={() => onSetUp(sensor)}>{problem ? t('Choose on the screen') : t('Change')}</button>
         <button type="button" className="btn quiet icon" data-action="value-options" aria-expanded={isOpen} onClick={() => setIsOpen((v) => !v)} title={t('More settings')} aria-label={t('More settings for {0}', sensor.name)}><SlidersHorizontal size={13} /></button>
         <button type="button" className="btn quiet icon" data-action="remove-value" disabled={isLocked} onClick={() => edit((f) => ({ ...f, sensors: f.sensors.filter((s) => s.id !== sensor.id) }))} title={t('Delete')} aria-label={t('Delete {0}', sensor.name)}><Trash2 size={13} /></button>
       </div>
       {isOpen && (
         <fieldset className="value-more" disabled={isLocked}>
-          {sensor.kind !== 'share' && (
+          {sensor.kind !== 'share' && !isNumber && (
             <label className="field-inline">{t('Direction')}
               <select value={sensor.dir} onChange={(e) => set({ dir: e.target.value })} style={{ width: 170 }}>
                 {Object.entries(DIRECTION_NAMES).map(([dir, text]) => <option key={dir} value={dir}>{t(text)}</option>)}
@@ -118,6 +149,7 @@ function ValueRow({ flow, sensor, now, edit, onSetUp, isLocked }) {
           {sensor.kind === 'picture' && <label className="field-inline">{t('at least')} <NumberField min={50} max={99} value={Math.round(sensor.min * 100)} onCommit={(n) => set({ min: n / 100 }, `min-${sensor.id}`)} style={{ width: 46 }} /> %</label>}
           {sensor.kind === 'copy' && <label className="field-inline" title={t('How large it is in the second place, compared with the first. 0 finds out by itself.')}>{t('Size')} <NumberField min={0} max={300} value={sensor.size} onCommit={(size) => set({ size }, `size-${sensor.id}`)} style={{ width: 54 }} /> %</label>}
           <span className="small muted">{sensor.area?.on ? t('Moves and grows with its panel') : t('Always at the same place in the window')}</span>
+          {isNumber && sensor.area && sensor.colors.length > 0 && <Teach flow={flow} mode={mode} sensor={sensor} set={set} now={now} />}
         </fieldset>
       )}
       {problem && <p className="flow-problem">{problem}</p>}
@@ -125,9 +157,9 @@ function ValueRow({ flow, sensor, now, edit, onSetUp, isLocked }) {
   );
 }
 
-const ValueNow = ({ now }) => (
+const ValueNow = ({ now, isNumber = false }) => (
   <span className={`value-now num ${now && !now.seen ? 'unseen' : ''}`} title={now && !now.seen ? t('Not seen right now, so this is the last value') : undefined}>
-    {now?.value !== null && now?.value !== undefined && <i style={{ width: `${Math.max(0, Math.min(100, now.value))}%` }} />}
+    {!isNumber && now?.value !== null && now?.value !== undefined && <i style={{ width: `${Math.max(0, Math.min(100, now.value))}%` }} />}
     <b>{now ? (now.value === null ? t('not seen') : showValue(now.value)) : ''}</b>
   </span>
 );
@@ -167,7 +199,7 @@ export function FlowValues({ flow, mode, edit, pick, isLocked, state }) {
       </div>
       {readCount === 0 && !calculated.length && <p className="small muted values-empty">{t('For bars, positions and colors that checks and live control should use. Not needed for finding pictures.')}</p>}
       {isWatching && <LiveView flow={flow} mode={mode} isLiveControl={state?.fps > 0} onValues={setWatched} />}
-      {flow.sensors.map((s) => <ValueRow key={s.id} flow={flow} sensor={s} now={nowOf(s.name)} edit={edit} onSetUp={setUp} isLocked={isLocked} />)}
+      {flow.sensors.map((s) => <ValueRow key={s.id} flow={flow} sensor={s} mode={mode} now={nowOf(s.name)} edit={edit} onSetUp={setUp} isLocked={isLocked} />)}
       {calculated.length > 0 && (
         <p className="values-set small">{t('Calculated:')} {calculated.map((name) => <span key={name} data-value={name}>{name}{running && name in running ? <b className="num"> = {showValue(running[name])}</b> : ''}</span>)}</p>
       )}

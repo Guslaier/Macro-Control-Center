@@ -110,7 +110,7 @@ test('hotkeys: valid names, no typing keys, no duplicates', () => {
   const press = (code, mods = {}) => shortcutFromEvent({ code, ...mods });
   assert.equal(press('ArrowUp', { ctrlKey: true }), 'Ctrl+Up');
   assert.equal(press('KeyA', { altKey: true, shiftKey: true }), 'Alt+Shift+A');
-  assert.equal(shortcutProblem('toggleRun', 'F9', DEFAULT_SHORTCUTS), null);
+  assert.equal(shortcutProblem('toggleRun', 'F10', DEFAULT_SHORTCUTS), null);
   assert.match(shortcutProblem('toggleRun', 'F8', DEFAULT_SHORTCUTS), /already used for Emergency stop/);
   assert.match(shortcutProblem('toggleRun', 'Shift+A', DEFAULT_SHORTCUTS), /needed for typing/);
 });

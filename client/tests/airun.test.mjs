@@ -66,7 +66,8 @@ test('the time does not count while the game is not in front', async () => {
   const { ended, took, secondsWaitedForTheWindow: waited } = await run({ seconds: 5 });
   assert.match(ended, /time for this test/);
   assert.ok(waited >= 1, `it says so: ${waited}`);
-  assert.ok(took >= 7500 && took < 8000 + BUSY_PC, `${took} ms`);
+  const counted = took - waited * 1000; // on a busy PC the run begins late, and then it waits for less than these 3 s
+  assert.ok(counted >= 4400 && counted < 5600 + BUSY_PC, `${took} ms, of which it waited ${waited} s`);
 });
 
 test('a slow answer is announced in time, and can be fetched afterwards', async () => {

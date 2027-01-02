@@ -6,7 +6,7 @@
 //  - before a click on a found picture it checks once more that the picture is still there
 //  - it ends by itself after the flow's time limit
 import { mouseButtonOf, resolveKey } from './keyCatalog.js';
-import { compileFor, isValueCondition, livePlan, loopLeftBy, loopNumbers, sourceOf, toQuery, toSensors } from './flowModel.js';
+import { IN_TEXT, compileFor, findFunction, isValueCondition, livePlan, loopLeftBy, loopNumbers, sourceOf, toQuery, toSensors } from './flowModel.js';
 import { evaluate, showValue } from './formula.js';
 import { t } from './language.js';
 
@@ -14,6 +14,7 @@ export const BUTTON_CODES = { left: 1, right: 2, middle: 4 };
 const CLICK_TEXTS = { left: 'Click on {0} ({1}, {2})', right: 'Click (right) on {0} ({1}, {2})', middle: 'Click (middle) on {0} ({1}, {2})' };
 
 const POLL_MS = 250;         // between two looks while waiting for a picture
+const SURE_POLL_MS = 60;     // between the looks of a check that has to be true several times in a row
 const LIVE_POLL_MS = 60;     // between two looks at how live control is doing
 const FRONT_POLL_MS = 200;   // between two looks at which window is in front
 const SLICE_MS = 40;         // waiting is cut into pieces this long, so a stop works at once
@@ -66,7 +67,7 @@ export class FlowEnd extends Error {
 }
 /** Leaves the rest of the current list of blocks */
 class SkipRest extends Error {}
-/** Leaves a loop, and everything that is inside of it */
+/** Leaves a loop (or a function), and everything that is inside of it */
 class LeaveLoop extends Error {
   constructor(loopId, isLate = false) {
     super('left a loop');
@@ -74,13 +75,28 @@ class LeaveLoop extends Error {
     this.isLate = isLate;
   }
 }
+/** Goes on with the next round of a loop, or of the whole flow when `loopId` is null */
+class NextRound extends Error {
+  constructor(loopId) {
+    super('next round');
+    this.loopId = loopId;
+  }
+}
+/** Does one round. Whoever asks for the next round has done this one. */
+const roundOf = async (loopId, work) => {
+  try {
+    await work();
+  } catch (err) {
+    if (!(err instanceof NextRound) || err.loopId !== loopId) throw err;
+  }
+};
 
 const same = (a, b) => (a || '').toLowerCase() === (b || '').toLowerCase();
 const percent = (v) => `${Math.floor((v || 0) * 100)}%`;
 
 export class FlowRunner {
-  constructor({ eyes, hands, profiles = [], onChange = () => {}, onLog = () => {}, sleep, now = () => performance.now(), random = Math.random }) {
-    Object.assign(this, { eyes, hands, profiles, onChange, onLog, now, random });
+  constructor({ eyes, hands, profiles = [], onChange = () => {}, onLog = () => {}, onAlert = () => {}, onClip = () => {}, sleep, now = () => performance.now(), random = Math.random }) {
+    Object.assign(this, { eyes, hands, profiles, onChange, onLog, onAlert, onClip, now, random });
     this.sleep = sleep || ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
     this.end = null;
     this.isPaused = false;
@@ -93,6 +109,7 @@ export class FlowRunner {
     this.values = new Map(); // name -> number, for formulas
     this.seenAt = new Map(); // the ones read from the screen -> when they were last there
     this.deadlines = [];     // loops with a time limit that are running: { id, hasPassed }
+    this.calls = [];         // the functions it is in
     this.state = { mode: 'run', blockId: null, round: 0 };
   }
 
@@ -127,7 +144,7 @@ export class FlowRunner {
     return result;
   }
 
-  runRound() { return this.atLeast(MIN_ROUND_MS, () => this.runList(this.flow.blocks)); }
+  runRound() { return this.atLeast(MIN_ROUND_MS, () => roundOf(null, () => this.runList(this.flow.blocks))); }
 
   // --- Small helpers ---
   log(text, type = 'do', blockId = this.state.blockId) { this.onLog({ text, type, blockId }); }
@@ -242,12 +259,13 @@ export class FlowRunner {
     if (!ok) throw new FlowEnd(error);
     const sensors = toSensors(this.flow, names);
     if (sensors.length) this.take(await this.look({ sensors, isHurried }, 'read'));
+    const isUnknown = sensors.some((s) => s.kind === 'number' && !this.seenAt.has(s.name));
     const value = evaluate(steps, {
       random: this.random,
       value: (name) => (name === 'time' ? (this.now() - this.startedAt) / 1000 : name === 'rounds' ? this.state.round : this.values.get(name) ?? 0),
       about: (what, name) => (what === 'seen' ? Number(this.seenAt.get(name) === this.readAt) : (this.now() - (this.seenAt.get(name) ?? this.startedAt)) / 1000)
     });
-    return { value, read: sensors.map((s) => `${s.name} = ${s.kind === 'share' || this.seenAt.get(s.name) === this.readAt ? showValue(this.values.get(s.name)) : t('not seen')}`) };
+    return { value, isUnknown, read: sensors.map((s) => `${s.name} = ${s.kind === 'share' || this.seenAt.get(s.name) === this.readAt ? showValue(this.values.get(s.name)) : t('not seen')}`) };
   }
 
   /** Something that is not there keeps its last value */
@@ -296,6 +314,7 @@ export class FlowRunner {
   async runList(blocks) {
     try {
       for (const block of blocks) {
+        if (block.off) continue;
         await this.gate();
         this.checkDeadlines();
         this.set({ blockId: block.id });
@@ -314,12 +333,31 @@ export class FlowRunner {
     const notes = (seen?.scores || []).map((s, i) => t('picture {0}: {1}', i + 1, percent(s)));
     const results = seen ? [seen.met] : [];
     for (const c of block.conditions.filter(isValueCondition)) {
-      const { value, read } = await this.work(c.formula, isHurried);
-      results.push(!!value !== c.not);
+      const { value, read, isUnknown } = await this.work(c.formula, isHurried);
+      results.push(!isUnknown && !!value !== c.not);
       notes.push(...(read.length ? read : [c.formula]));
     }
     const met = block.match === 'any' ? results.some(Boolean) : results.every(Boolean);
     return { met, spot: met && seen?.met ? seen.spot : null, notes: [...new Set(notes)].join(', ') };
+  }
+
+  /** The same, but it only counts when several looks in a row agree, for what flickers. { ..., isShort }: it was there, but not long enough. */
+  async judgeSurely(block, isHurried = false) {
+    let result = await this.judge(block, isHurried || block.sure > 1);
+    if (!result.met) return result;
+    for (let n = 1; n < (block.sure || 1); n++) {
+      await this.nap(SURE_POLL_MS);
+      this.checkDeadlines();
+      const next = await this.judge(block, n < block.sure - 1);
+      if (!next.met) return { ...next, isShort: true };
+      result = next;
+    }
+    return result;
+  }
+
+  /** What a check has seen, for the log */
+  seenText(block, { notes }, shorts) {
+    return [notes, block.sure > 1 && t('{0} times in a row', block.sure), shorts && t('{0} times not long enough', shorts)].filter(Boolean).join(', ');
   }
 
   /** What was found while waiting may still be moving. Looks again a little later. */
@@ -339,8 +377,10 @@ export class FlowRunner {
     const waited = this.stopwatch();
     let result;
     let hasWaited = false;
+    let shorts = 0;
     for (;;) {
-      result = await this.judge(block, block.waitMs > 0);
+      result = await this.judgeSurely(block, block.waitMs > 0);
+      if (result.isShort) shorts += 1;
       const ms = waited();
       if (result.met || ms >= block.waitMs) break;
       hasWaited = true;
@@ -348,7 +388,7 @@ export class FlowRunner {
       await this.nap(Math.min(POLL_MS, block.waitMs - ms));
     }
     if (result.met) result = await this.settled(block, result, hasWaited);
-    this.log(result.met ? t('Yes ({0})', result.notes) : t('No ({0})', result.notes), result.met ? 'yes' : 'no');
+    this.log(t(result.met ? 'Yes ({0})' : 'No ({0})', this.seenText(block, result, shorts)), result.met ? 'yes' : 'no');
     this.keepSpot(block, result);
     await this.runList(result.met ? block.then : block.else);
   }
@@ -356,13 +396,16 @@ export class FlowRunner {
   /** Waits for several things. The first one that is there decides how it goes on. */
   async doSELECT(block) {
     const waited = this.stopwatch();
+    const shorts = new Map();
     for (let hasWaited = false; ; hasWaited = true) {
       for (const [i, choice] of block.cases.entries()) {
-        let result = await this.judge(choice, block.waitMs > 0);
+        if (choice.off) continue;
+        let result = await this.judgeSurely(choice, block.waitMs > 0);
+        if (result.isShort) shorts.set(i, (shorts.get(i) || 0) + 1);
         if (!result.met) continue;
         result = await this.settled(choice, result, hasWaited);
         this.keepSpot(choice, result);
-        this.log(t('Choice {0} came ({1})', i + 1, result.notes), 'yes');
+        this.log(t('Choice {0} came ({1})', i + 1, this.seenText(choice, result, shorts.get(i))), 'yes');
         await this.runList(choice.then);
         return;
       }
@@ -371,12 +414,16 @@ export class FlowRunner {
       this.checkDeadlines();
       await this.nap(Math.min(POLL_MS, block.waitMs - ms));
     }
-    this.log(t('None of the {0} choices came', block.cases.length), 'no');
+    this.log([t('None of the {0} choices came', block.cases.filter((c) => !c.off).length), ...[...shorts].map(([i, n]) => t('choice {0}: {1} times not long enough', i + 1, n))].join(', '), 'no');
     await this.runList(block.else);
   }
 
   async doSET(block) {
-    const { value } = await this.work(block.formula);
+    const { value, isUnknown, read } = await this.work(block.formula);
+    if (isUnknown) {
+      this.log(`${block.name}: ${read.join(', ')}`, 'value');
+      return;
+    }
     this.setValue(block.name, value);
     this.log(`${block.name} = ${showValue(value)}`, 'value');
   }
@@ -411,14 +458,15 @@ export class FlowRunner {
   }
 
   async doREPEAT(block) {
-    const rounds = block.forever ? Infinity : block.count;
+    const rounds = block.forever || block.until ? Infinity : block.count;
     const ms = this.stopwatch();
     const deadline = block.maxMs ? { id: block.id, hasPassed: () => ms() >= block.maxMs } : null;
     if (deadline) this.deadlines.push(deadline);
     try {
       for (let i = 1; i <= rounds; i++) {
         try {
-          await this.atLeast(MIN_ROUND_MS, () => this.runList(block.body));
+          await this.atLeast(MIN_ROUND_MS, () => roundOf(block.id, () => this.runList(block.body)));
+          if (block.until && (await this.isDone(block, i))) return;
         } catch (err) {
           if (!(err instanceof LeaveLoop) || err.loopId !== block.id) throw err;
           const number = loopNumbers(this.flow).get(block.id);
@@ -431,9 +479,39 @@ export class FlowRunner {
     }
   }
 
+  /** After each round of a loop that goes on until something is there */
+  async isDone(block, round) {
+    this.checkDeadlines();
+    this.set({ blockId: block.id });
+    const result = await this.judgeSurely(block);
+    this.keepSpot(block, result);
+    if (result.met) this.log(t('Loop {0} is done after round {1} ({2})', loopNumbers(this.flow).get(block.id), round, this.seenText(block, result)), 'yes');
+    return result.met;
+  }
+
   async doBREAK(block) {
     const loop = loopLeftBy(this.flow, block);
     if (loop) throw new LeaveLoop(loop.id);
+  }
+
+  async doNEXT(block) {
+    throw new NextRound(loopLeftBy(this.flow, block)?.id ?? null);
+  }
+
+  async doCALL(block) {
+    const fn = findFunction(this.flow, block.functionId);
+    if (!fn) throw new FlowEnd(t('The function of this flow was deleted.'));
+    if (this.calls.includes(fn.id)) throw new FlowEnd(t('The function "{0}" calls itself, so it would never end.', fn.name));
+    this.log(t('Function "{0}"', fn.name));
+    this.calls.push(fn.id);
+    try {
+      await this.runList(fn.blocks);
+    } catch (err) {
+      if (!(err instanceof LeaveLoop) || err.loopId !== fn.id) throw err;
+      this.log(t('Left function "{0}"', fn.name));
+    } finally {
+      this.calls.pop();
+    }
   }
 
   async doWAIT(block) {
@@ -444,6 +522,26 @@ export class FlowRunner {
       this.checkDeadlines();
       await this.rest(Math.min(FRONT_POLL_MS, ms - waited()));
     }
+  }
+
+  /** A text with the values in it */
+  async fill(text) {
+    let filled = text;
+    for (const [all, formula] of text.matchAll(IN_TEXT)) {
+      if (compileFor(this.flow, formula).ok) filled = filled.replace(all, showValue((await this.work(formula)).value));
+    }
+    return filled;
+  }
+
+  async doNOTIFY(block) {
+    const text = await this.fill(block.text);
+    this.log(t('Alert: {0}', text));
+    this.onAlert({ text, hasSound: block.sound });
+  }
+
+  /** Does not wait for it, because the game goes on */
+  async doCLIP(block) {
+    this.onClip(await this.fill(block.text));
   }
 
   async doSTOP() {

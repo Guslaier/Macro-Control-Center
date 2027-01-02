@@ -13,7 +13,13 @@ export const MAX_CASES = 8;
 export const MAX_SENSORS = 20;
 export const MAX_COLORS = 8;
 export const MAX_RULES = 8;
+export const MAX_ALERT = 120;
+export const MAX_FUNCTIONS = 10;
+export const MAX_SURE = 20;
 export const DEFAULT_TOLERANCE = 40;
+const NUMBER_TOLERANCE = 50; // digits are only a few pixels wide, and their edges are paler
+const MAX_SHAPES = 6;        // of one sign. It looks a little different in other light.
+const MAX_SIGNS = 90;
 export const MAX_LOOKS = 8;
 export const MAX_WAIT_MS = 600000;
 export const MAX_MINUTES = 720;
@@ -25,11 +31,18 @@ export const DEFAULT_MIN = 0.9;
 export const BRANCHES = { IF: ['then', 'else'], REPEAT: ['body'], SELECT: ['cases', 'else'], CASE: ['then'], LIVE: ['else'] };
 export const BUTTONS = ['left', 'right', 'middle'];
 /** What can be read from the screen. All of them are 0 to 100. */
-export const SENSOR_KINDS = ['bar', 'spot', 'share', 'picture', 'copy'];
+export const SENSOR_KINDS = ['bar', 'spot', 'share', 'number', 'picture', 'copy'];
+/** Those that are found by their color */
+export const COLOR_KINDS = ['bar', 'spot', 'share', 'number'];
 export const DIRECTIONS = ['right', 'left', 'up', 'down'];
 export const RULE_KINDS = ['follow', 'when', 'release'];
+/** A formula in the text of an alert: "{count} fish" */
+export const IN_TEXT = /\{([^{}]+)\}/g;
+
 /** Checks with pictures and values: an IF, or one of several things to wait for */
 export const isCheck = (block) => block.type === 'IF' || block.type === 'CASE';
+/** The same, and loops that go on until something is there */
+export const hasConditions = (block) => isCheck(block) || (block.type === 'REPEAT' && block.until);
 /** The choices of a SELECT stay in it, and nothing else goes there */
 const fits = (type, parentType, branch) => (type === 'CASE') === (parentType === 'SELECT' && branch === 'cases');
 
@@ -93,6 +106,26 @@ const normalizePlace = (raw) => ({
 
 const normalizeColor = (raw) => (Array.isArray(raw) && raw.length === 3 ? raw.map((v) => clampInt(v, 0, 255, 0)) : null);
 
+/** What one sign of a number looks like, see electron/bin/Digits.cs */
+const normalizeSign = (raw) => (/^\S$/u.test(raw?.text) && /^(\d{1,4}\.){3}[0-9a-f]{140}$/.test(raw?.shape) ? { text: raw.text, shape: raw.shape } : null);
+
+/** A number value that also knows these signs, and not any more the ones that turned out to be wrong */
+export function withSigns(sensor, learned, wrong = []) {
+  const count = new Map();
+  const gone = new Set(wrong.map((w) => w.shape));
+  const signs = [...(sensor.signs || []).filter((s) => !gone.has(s?.shape)), ...learned].map(normalizeSign).filter(Boolean).reverse().filter(({ text }) => {
+    count.set(text, (count.get(text) || 0) + 1);
+    return count.get(text) <= MAX_SHAPES;
+  });
+  return { ...sensor, signs: signs.slice(0, MAX_SIGNS).reverse() };
+}
+/** { known: "0123", missing: "456789" } */
+export function digitsOf(sensor) {
+  const known = new Set((sensor.signs || []).map((s) => s.text));
+  const digits = [...'0123456789'];
+  return { known: digits.filter((d) => known.has(d)).join(''), missing: digits.filter((d) => !known.has(d)).join('') };
+}
+
 /** Something that is read from the screen again each time a formula needs it */
 export function normalizeSensor(raw) {
   const kind = oneOf(raw?.kind, SENSOR_KINDS);
@@ -103,11 +136,12 @@ export function normalizeSensor(raw) {
     area: normalizeRect(raw?.area),
     dir: oneOf(raw?.dir, kind === 'bar' ? DIRECTIONS : ['up', 'right', 'down', 'left']),
     colors: (Array.isArray(raw?.colors) ? raw.colors : []).map(normalizeColor).filter(Boolean).slice(0, MAX_COLORS),
-    tolerance: clampInt(raw?.tolerance, 2, 160, DEFAULT_TOLERANCE),
+    tolerance: clampInt(raw?.tolerance, 2, 160, kind === 'number' ? NUMBER_TOLERANCE : DEFAULT_TOLERANCE),
     looks: (Array.isArray(raw?.looks) ? raw.looks : []).map(normalizeLook).filter(Boolean).slice(0, MAX_LOOKS),
     min: num(raw?.min, 0.5, 0.99, 0.8),
     from: normalizeRect(raw?.from), // "copy": where the picture is taken from, each time anew
-    size: clampInt(raw?.size, 0, 300, 0) // "copy": how large it is in the area, in percent. 0 finds out.
+    size: clampInt(raw?.size, 0, 300, 0), // "copy": how large it is in the area, in percent. 0 finds out.
+    ...(kind === 'number' ? { signs: (Array.isArray(raw?.signs) ? raw.signs : []).map(normalizeSign).filter(Boolean).slice(0, MAX_SIGNS) } : {})
   };
 }
 
@@ -134,8 +168,15 @@ const normalizeRule = (raw) => ({
 const normalizeChecks = (r) => ({
   match: oneOf(r.match, ['all', 'any']),
   area: normalizeRect(r.area),
-  conditions: (Array.isArray(r.conditions) ? r.conditions : []).map(normalizeCondition).slice(0, MAX_CONDITIONS)
+  conditions: (Array.isArray(r.conditions) ? r.conditions : []).map(normalizeCondition).slice(0, MAX_CONDITIONS),
+  sure: clampInt(r.sure, 1, MAX_SURE, 1) // looks in a row that have to agree
 });
+
+/** A loop that goes on until its conditions are met. Somebody may also write them as one formula. */
+function normalizeUntil(r) {
+  if (typeof r.until === 'string' && r.until.trim()) return { until: true, ...normalizeChecks({ ...r, conditions: [{ formula: r.until }] }) };
+  return r.until === true ? { until: true, ...normalizeChecks(r) } : { until: false };
+}
 
 const FIELDS = {
   IF: (r) => ({ ...normalizeChecks(r), waitMs: clampInt(r.waitMs, 0, MAX_WAIT_MS, 0) }),
@@ -148,7 +189,7 @@ const FIELDS = {
     sure: clampInt(r.sure, 1, 60, 2), // looks in a row before `until` counts
     rules: (Array.isArray(r.rules) ? r.rules : []).slice(0, MAX_RULES).map(normalizeRule)
   }),
-  REPEAT: (r) => ({ forever: r.forever === true, count: clampInt(r.count, 1, MAX_LOOPS, 5), maxMs: clampInt(r.maxMs, 0, MAX_MINUTES * 60000, 0) }),
+  REPEAT: (r) => ({ forever: r.forever === true, count: clampInt(r.count, 1, MAX_LOOPS, 5), maxMs: clampInt(r.maxMs, 0, MAX_MINUTES * 60000, 0), ...normalizeUntil(r) }),
   CLICK: (r) => ({ place: normalizePlace(r.place), button: oneOf(r.button, BUTTONS), double: r.double === true, action: oneOf(r.action, ['CLICK', 'DOWN', 'UP']) }),
   MOVE: (r) => ({ place: normalizePlace(r.place) }),
   DRAG: (r) => ({
@@ -165,7 +206,11 @@ const FIELDS = {
   WAIT: (r) => ({ ms: clampInt(r.ms, 0, MAX_WAIT_MS, 500), jitter: clampInt(r.jitter, 0, MAX_JITTER_MS, 0) }),
   MACRO: (r) => ({ macroId: text(r.macroId, 100), loops: clampInt(r.loops, 1, MAX_LOOPS, 1) }),
   BREAK: (r) => ({ levels: clampInt(r.levels, 1, MAX_DEPTH, 1) }), // 1 leaves the loop it is in, 2 also the one around that
-  STOP: () => ({})
+  NEXT: (r) => ({ levels: clampInt(r.levels, 1, MAX_DEPTH, 1) }), // goes on with the next round of that loop
+  CALL: (r) => ({ functionId: text(r.functionId, 100) }),
+  STOP: () => ({}),
+  NOTIFY: (r) => ({ text: text(r.text, MAX_ALERT), sound: r.sound !== false }), // {name} in the text becomes the value
+  CLIP: (r) => ({ text: text(r.text, MAX_ALERT) }) // saves the last half minute of pictures
 };
 export const BLOCK_TYPES = Object.keys(FIELDS);
 
@@ -189,12 +234,20 @@ export function normalizeFlow(raw) {
       const id = seen.has(b.id) ? newId('block') : idOf(b, 'block');
       seen.add(id);
       const block = { id, type: b.type, ...FIELDS[b.type](b) };
+      if (b.off === true) block.off = true; // stays in the flow, but is not done
       for (const branch of BRANCHES[b.type] || []) block[branch] = list(b[branch], depth + 1, b.type, branch);
       out.push(block);
     }
     return out;
   };
-  return {
+  const functions = (names = new Set()) => (Array.isArray(f.functions) ? f.functions : []).slice(0, MAX_FUNCTIONS).map((raw) => {
+    const id = seen.has(raw?.id) ? newId('fn') : idOf(raw, 'fn');
+    seen.add(id);
+    const name = freeIn(names, text(raw?.name, 40).trim() || t('Function'));
+    names.add(name);
+    return { id, name, blocks: list(raw?.blocks, 1) };
+  });
+  const flow = {
     id: idOf(f, 'flow'),
     name: text(f.name, 60).trim() ? text(f.name, 60) : 'Unnamed flow',
     process: text(f.process, 200),
@@ -203,19 +256,67 @@ export function normalizeFlow(raw) {
     loopMode: LOOP_MODES.includes(f.loopMode) ? f.loopMode : 'once',
     targetLoops: clampInt(f.targetLoops, 1, MAX_LOOPS, 10),
     maxMinutes: clampInt(f.maxMinutes, 1, MAX_MINUTES, 10),
-    blocks: list(f.blocks, 1)
+    blocks: list(f.blocks, 1),
+    functions: functions()
   };
+  // Somebody may call a function by its name instead of its id
+  const byName = new Map(flow.functions.map((fn) => [fn.name, fn.id]));
+  walk(flow, (b) => { if (b.type === 'CALL' && byName.has(b.functionId)) b.functionId = byName.get(b.functionId); });
+  return flow;
+}
+
+function freeIn(taken, wanted) {
+  for (let n = 1; ; n++) {
+    const name = n === 1 ? wanted : `${wanted} ${n}`;
+    if (!taken.has(name)) return name;
+  }
 }
 
 // --- Walking and editing the tree ---
 
-/** Calls visit(block, { parent, branch, index, list, depth }) for every block, in reading order */
+/**
+ * Calls visit(block, { parent, branch, index, list, depth, root }) for every block, in reading order.
+ * `root` is the function it is in, or null. Does not go inside of a block when visit answers false.
+ */
 export function walk(flow, visit) {
-  const go = (list, parent, branch, depth) => list.forEach((block, index) => {
-    visit(block, { parent, branch, index, list, depth });
-    for (const name of BRANCHES[block.type] || []) go(block[name], block, name, depth + 1);
+  const go = (list, parent, branch, depth, root) => list.forEach((block, index) => {
+    if (visit(block, { parent, branch, index, list, depth, root }) === false) return;
+    for (const name of BRANCHES[block.type] || []) go(block[name], block, name, depth + 1, root);
   });
-  go(flow.blocks, null, 'blocks', 1);
+  go(flow.blocks, null, 'blocks', 1, null);
+  for (const fn of flow.functions || []) go(fn.blocks, null, 'blocks', 1, fn);
+}
+
+export const findFunction = (flow, id) => (flow.functions || []).find((fn) => fn.id === id) || null;
+
+/** Only what can be done when the flow runs: nothing that is switched off, and no function that nobody calls */
+export function walkUsed(flow, visit) {
+  const used = new Set();
+  const go = (part) => {
+    const called = [];
+    walk(part, (b, at) => {
+      if (b.off) return false;
+      if (b.type === 'CALL') called.push(b.functionId);
+      return visit(b, at);
+    });
+    for (const id of called) {
+      const fn = findFunction(flow, id);
+      if (!fn || used.has(id)) continue;
+      used.add(id);
+      go({ blocks: [], functions: [fn] });
+    }
+  };
+  go({ blocks: flow.blocks });
+}
+
+/** Where a block is: the block or the function around it, null for the flow itself */
+const homeOf = (at) => at.parent?.id ?? at.root?.id ?? null;
+/** The same for the parentId of a place to put something: { parent, root }, or null when there is none */
+function homeAt(flow, parentId) {
+  if (parentId === null) return { parent: null, depth: 0 };
+  if (findFunction(flow, parentId)) return { parent: null, depth: 0 };
+  const at = findBlock(flow, parentId);
+  return at && { parent: at.block, depth: at.depth };
 }
 
 export function countBlocks(flow) {
@@ -238,13 +339,15 @@ function mapLists(flow, change) {
     for (const name of names) next[name] = go(block[name], block.id, name);
     return next;
   });
-  return { ...flow, blocks: go(flow.blocks, null, 'blocks') };
+  const next = { ...flow, blocks: go(flow.blocks, null, 'blocks') };
+  if (flow.functions) next.functions = flow.functions.map((fn) => ({ ...fn, blocks: go(fn.blocks, fn.id, 'blocks') }));
+  return next;
 }
 
 export const updateBlock = (flow, id, fields) => mapLists(flow, (list) => list.map((b) => (b.id === id ? { ...b, ...fields } : b)));
 export const removeBlock = (flow, id) => mapLists(flow, (list) => list.filter((b) => b.id !== id));
 
-/** Puts blocks into the list `branch` of block `parentId` (null: the flow itself) */
+/** Puts blocks into the list `branch` of block or function `parentId` (null: the flow itself) */
 export const insertBlocks = (flow, blocks, { parentId = null, branch = 'blocks', index = Infinity } = {}) =>
   mapLists(flow, (list, id, name) => (id === parentId && name === branch ? [...list.slice(0, index), ...blocks, ...list.slice(index)] : list));
 
@@ -255,11 +358,11 @@ const contains = (block, id) => block.id === id || (BRANCHES[block.type] || []).
 export function moveBlock(flow, id, { parentId = null, branch = 'blocks', index = Infinity }) {
   const from = findBlock(flow, id);
   if (!from || (parentId && contains(from.block, parentId))) return flow;
-  const parent = parentId ? findBlock(flow, parentId) : null;
-  if (parentId && !parent) return flow;
-  if (!fits(from.block.type, parent?.block.type ?? null, branch)) return flow;
-  if ((parent ? parent.depth : 0) + depthOf(from.block) > MAX_DEPTH) return flow;
-  const isSameList = (from.parent?.id ?? null) === parentId && from.branch === branch;
+  const home = homeAt(flow, parentId);
+  if (!home) return flow;
+  if (!fits(from.block.type, home.parent?.type ?? null, branch)) return flow;
+  if (home.depth + depthOf(from.block) > MAX_DEPTH) return flow;
+  const isSameList = homeOf(from) === parentId && from.branch === branch;
   const at = isSameList && index > from.index ? index - 1 : index;
   if (isSameList && at === from.index) return flow;
   return insertBlocks(removeBlock(flow, id), [from.block], { parentId, branch, index: at });
@@ -273,7 +376,43 @@ export function duplicateBlock(flow, id) {
     for (const name of BRANCHES[block.type] || []) next[name] = block[name].map(copy);
     return next;
   };
-  return insertBlocks(flow, [copy(at.block)], { parentId: at.parent?.id ?? null, branch: at.branch, index: at.index + 1 });
+  return insertBlocks(flow, [copy(at.block)], { parentId: homeOf(at), branch: at.branch, index: at.index + 1 });
+}
+
+// --- Functions ---
+
+export function addFunction(flow, name = t('Function')) {
+  const functions = flow.functions || [];
+  if (functions.length >= MAX_FUNCTIONS) return { flow, fn: null };
+  const fn = { id: newId('fn'), name: freeIn(new Set(functions.map((f) => f.name)), name), blocks: [] };
+  return { flow: { ...flow, functions: [...functions, fn] }, fn };
+}
+export const updateFunction = (flow, id, fields) => ({ ...flow, functions: flow.functions.map((fn) => (fn.id === id ? { ...fn, ...fields } : fn)) });
+export const removeFunction = (flow, id) => ({ ...flow, functions: flow.functions.filter((fn) => fn.id !== id) });
+/** How often each function is called: id -> number */
+export function callCounts(flow) {
+  const counts = new Map();
+  walk(flow, (b) => { if (b.type === 'CALL') counts.set(b.functionId, (counts.get(b.functionId) || 0) + 1); });
+  return counts;
+}
+/** Does calling this function lead back to itself? Then it would never end. */
+function callsItself(flow, id) {
+  const seen = new Set();
+  const go = (from) => {
+    let isLoop = false;
+    walk({ blocks: findFunction(flow, from)?.blocks || [] }, (b) => {
+      if (b.off) return false;
+      if (b.type !== 'CALL' || isLoop) return true;
+      if (b.functionId === id) isLoop = true;
+      else if (!seen.has(b.functionId)) {
+        seen.add(b.functionId);
+        isLoop = go(b.functionId);
+      }
+      return true;
+    });
+    return isLoop;
+  };
+  return go(id);
 }
 
 // --- Loops ---
@@ -287,11 +426,19 @@ export function loopsAround(flow, id) {
   return loops;
 }
 
-/** The loop that a BREAK leaves, or null outside of any loop. After it was moved there may be fewer loops around it. */
+/** What a BREAK can leave, the innermost one first: the loops around it, and then the function it is in */
+export function leavable(flow, id) {
+  const root = findBlock(flow, id)?.root;
+  return [...loopsAround(flow, id), ...(root ? [root] : [])];
+}
+
+/** The loop (or function) that a BREAK leaves or that a NEXT goes on with, or null without any. After it was moved there may be fewer around it. */
 export function loopLeftBy(flow, block) {
-  const loops = loopsAround(flow, block.id);
+  const loops = block.type === 'NEXT' ? loopsAround(flow, block.id) : leavable(flow, block.id);
   return loops[Math.min(block.levels, loops.length) - 1] || null;
 }
+/** Outside of any loop a NEXT is about the rounds of the whole flow, if it has more than one */
+export const isNextOfFlow = (flow, block) => flow.loopMode !== 'once' && !findBlock(flow, block.id)?.root && !loopsAround(flow, block.id).length;
 
 /** What the loops are called on screen: id -> 1, 2, 3 in reading order */
 export function loopNumbers(flow) {
@@ -304,19 +451,25 @@ export function loopNumbers(flow) {
 export function notesOf(flow) {
   const notes = new Map();
   const left = new Set();
-  walk(flow, (b) => { if (b.type === 'BREAK') left.add(loopLeftBy(flow, b)?.id); });
+  walk(flow, (b) => {
+    if (b.off) return false;
+    if (b.type === 'BREAK') left.add(loopLeftBy(flow, b)?.id);
+    return true;
+  });
   const isFollowed = (id) => {
     for (let at = findBlock(flow, id); at; at = at.parent && findBlock(flow, at.parent.id)) {
-      if (at.index < at.list.length - 1 || at.parent?.type === 'REPEAT') return true;
+      if (at.index < at.list.length - 1 || at.parent?.type === 'REPEAT' || (!at.parent && at.root)) return true;
     }
     return false;
   };
   walk(flow, (b, { index, list }) => {
-    if (b.type === 'REPEAT' && b.forever && !left.has(b.id) && isFollowed(b.id)) {
+    if (b.off) return false;
+    if (b.type === 'REPEAT' && b.forever && !b.until && !left.has(b.id) && isFollowed(b.id)) {
       notes.set(b.id, t('Nothing after this loop is ever done, because nothing leaves it. Put "Leave loop" inside, or set the number of rounds.'));
-    } else if ((b.type === 'BREAK' || b.type === 'STOP') && index < list.length - 1) {
+    } else if (['BREAK', 'STOP', 'NEXT'].includes(b.type) && list.slice(index + 1).some((other) => !other.off)) {
       notes.set(b.id, t('The blocks right below this one are never done.'));
     }
+    return true;
   });
   return notes;
 }
@@ -361,14 +514,15 @@ export function toQuery(flow, block, { lower = 0 } = {}) {
 
 /**
  * Which IF an action "on the found picture" refers to. That is the closest one before it that has an
- * empty Then branch (a plain check or wait), or else the IF whose Then branch it is in.
+ * empty Then branch (a plain check or wait) or a loop until a picture, or else the IF whose Then branch it is in.
  */
 export function sourceOf(flow, id) {
   let at = findBlock(flow, id);
   while (at) {
     for (let i = at.index - 1; i >= 0; i--) {
       const b = at.list[i];
-      if (b.type === 'IF' && b.then.length === 0 && anchorOf(b)) return b;
+      if (b.off) continue;
+      if (((b.type === 'IF' && b.then.length === 0) || (b.type === 'REPEAT' && b.until)) && anchorOf(b)) return b;
     }
     if (at.parent && isCheck(at.parent) && at.branch === 'then' && anchorOf(at.parent)) return at.parent;
     at = at.parent ? findBlock(flow, at.parent.id) : null;
@@ -382,7 +536,7 @@ export const picturesOf = (flow) => {
   const add = (looks) => looks.forEach((l) => ids.push(l.id));
   const addOf = (area) => { if (area?.on) ids.push(area.on.id); };
   walk(flow, (b) => {
-    if (!isCheck(b)) return;
+    if (!hasConditions(b)) return;
     addOf(b.area);
     b.conditions.forEach((c) => add(c.looks || []));
   });
@@ -400,6 +554,16 @@ export const picturesOf = (flow) => {
 export function setNames(flow) {
   const names = new Set();
   walk(flow, (b) => { if (b.type === 'SET' && isName(b.name)) names.add(b.name); });
+  return [...names];
+}
+/** What a flow counts: count = count + 1. These are the results of a run, other values are only needed on the way. */
+export function counterNames(flow) {
+  const names = new Set();
+  walkUsed(flow, (b) => {
+    if (b.type !== 'SET' || !isName(b.name)) return;
+    const parts = b.formula.replace(/\s+/g, '').split('+');
+    if (parts.length > 1 && parts.includes(b.name)) names.add(b.name);
+  });
   return [...names];
 }
 export const sensorNames = (flow) => flow.sensors.map((s) => s.name).filter(isName);
@@ -424,8 +588,9 @@ export function renameSensor(flow, id, name) {
   if (!isName(name) || !isName(sensor.name) || valueNames(flow).includes(name)) return next;
   const fix = (text) => renameIn(text, sensor.name, name);
   return mapBlocks(next, (b) => {
-    if (isCheck(b)) return { ...b, conditions: b.conditions.map((c) => (isValueCondition(c) ? { ...c, formula: fix(c.formula) } : c)) };
+    if (hasConditions(b)) return { ...b, conditions: b.conditions.map((c) => (isValueCondition(c) ? { ...c, formula: fix(c.formula) } : c)) };
     if (b.type === 'SET') return { ...b, formula: fix(b.formula) };
+    if (b.type === 'NOTIFY' || b.type === 'CLIP') return { ...b, text: b.text.replace(IN_TEXT, (all, formula) => `{${fix(formula)}}`) };
     if (b.type === 'LIVE') return { ...b, until: fix(b.until), rules: b.rules.map((r) => ({ ...r, value: fix(r.value), target: fix(r.target), on: fix(r.on), off: fix(r.off) })) };
     return b;
   });
@@ -436,7 +601,8 @@ export function sensorProblem(flow, s) {
   if (!isName(s.name)) return t('Give it a name of letters and digits, without spaces.');
   if (flow.sensors.some((o) => o !== s && o.name === s.name) || setNames(flow).includes(s.name)) return t('The name "{0}" is used twice.', s.name);
   if (!s.area) return t('Choose the part of the window to read.');
-  if (['bar', 'spot', 'share'].includes(s.kind) && !s.colors.length) return t('Choose the color to look for.');
+  if (COLOR_KINDS.includes(s.kind) && !s.colors.length) return t('Choose the color to look for.');
+  if (s.kind === 'number' && !s.signs.length) return t('Say once what is written there, so that it learns the digits.');
   if (s.kind === 'picture' && !s.looks.length) return t('Capture the picture to look for.');
   if (s.kind === 'copy' && !s.from) return t('Choose where the picture is taken from.');
   return null;
@@ -519,13 +685,14 @@ export function analyzeFlow(flow, { profiles = [], mode = 'board' } = {}) {
   }
   if (flow.blocks.length === 0) add(null, t('This flow has no blocks yet.'));
 
-  walk(flow, (b) => {
-    if (isCheck(b)) {
-      if (b.conditions.length === 0) add(b.id, t('Capture a picture for this check.'));
+  walkUsed(flow, (b, { root }) => {
+    if (hasConditions(b)) {
+      if (b.conditions.length === 0) add(b.id, b.type === 'REPEAT' ? t('Say when this loop is done.') : t('Capture a picture for this check.'));
       else if (b.conditions.some((c) => !isValueCondition(c) && c.looks.length === 0)) add(b.id, t('A picture is missing. Capture it again.'));
       else b.conditions.filter(isValueCondition).forEach((c) => addFormula(b.id, c.formula));
     }
-    if (b.type === 'SELECT' && b.cases.length === 0) add(b.id, t('Add something to wait for.'));
+    if (b.type === 'NOTIFY' && !b.text.trim()) add(b.id, t('Write what the alert should say.'));
+    if (b.type === 'SELECT' && b.cases.every((c) => c.off)) add(b.id, t('Add something to wait for.'));
     if (b.type === 'SET') {
       if (!isName(b.name)) add(b.id, t('Give it a name of letters and digits, without spaces.'));
       else if (flow.sensors.some((s) => s.name === b.name)) add(b.id, t('"{0}" is read from the screen, so it cannot be calculated too.', b.name));
@@ -546,6 +713,13 @@ export function analyzeFlow(flow, { profiles = [], mode = 'board' } = {}) {
     }
     if (b.type === 'CLICK' && b.button !== 'left' && mode === 'mumu') add(b.id, t('Android only knows taps. Choose the left click for MuMu.'));
     if (b.type === 'BREAK' && !loopLeftBy(flow, b)) add(b.id, t('There is no loop to leave here. Move this into a loop, or use "Stop the flow".'));
+    if (b.type === 'NEXT' && !loopLeftBy(flow, b) && !isNextOfFlow(flow, b)) add(b.id, t('There is no loop here. Move this into a loop.'));
+    if (b.type === 'CALL') {
+      const fn = findFunction(flow, b.functionId);
+      if (!fn) add(b.id, t('Choose a function.'));
+      else if (fn.blocks.length === 0) add(b.id, t('The function "{0}" has no blocks yet.', fn.name));
+      else if (root && callsItself(flow, root.id)) add(b.id, t('The function "{0}" calls itself, so it would never end.', root.name));
+    }
     if (b.type === 'DRAG' && b.to.kind === 'point' && !b.to.point) add(b.id, t('Choose where to drag to.'));
     if (b.type === 'KEY' && mouseButtonOf(resolveKey(b.key).code)) add(b.id, t('This block presses keyboard keys. For the mouse use a click.'));
     else if (b.type === 'KEY' && !resolveKey(b.key).code) add(b.id, t('Choose a key.'));

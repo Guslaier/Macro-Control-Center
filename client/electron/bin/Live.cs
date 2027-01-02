@@ -173,7 +173,7 @@ class Target {
             MuMu.Open(Ask.Str(q, "root"), Ask.Int(q, "player"));
             using (Bitmap b = MuMu.Capture()) return camera.FromBitmap(b, MuMu.Dpi(b.Size));
         }
-        if (IsHidden) return camera.FromWindow(Win.Behind(process), part);
+        if (IsHidden) return camera.FromWindow(Win.Awake(Win.Behind(process)), part);
         if (!IsInFront) throw new Fail("NOT_FRONT");
         IntPtr h = Win.Front;
         Rectangle window = Win.Bounds(h);
@@ -324,6 +324,8 @@ static class Live {
                 };
                 Func<Formula, double> work = f => f.Work(value, name => tracks[name], Clock.Now);
 
+                // Before a number was read for the first time it is unknown, and not 0
+                bool isUnknown = sensors.Any(s => s.Kind == "number" && s.Value == null);
                 foreach (Rule r in rules) {
                     if (r.At != null) {
                         if (r.IsDone) continue;
@@ -333,6 +335,7 @@ static class Live {
                         if (left < 5 && (left > 0.03 || r.Due < 0)) r.Due = shot.At + left + r.Late;
                         continue;
                     }
+                    if (isUnknown) continue;
                     bool isOn = r.On != null && work(r.On) != 0, isOff = r.Off == null ? !isOn : work(r.Off) != 0;
                     bool isChange = r.IsOn ? isOff : isOn && !(r.Off != null && isOff);
                     r.Hits = isChange ? r.Hits + 1 : 0;
@@ -356,7 +359,7 @@ static class Live {
                     Recorder.Note("note", "let go " + Math.Round((Clock.Now - r.Due) * 1000, 1).ToString(CultureInfo.InvariantCulture) + " ms after the moment");
                 }
 
-                hits = until != null && work(until) != 0 ? hits + 1 : 0;
+                hits = until != null && !isUnknown && work(until) != 0 ? hits + 1 : 0;
                 if (hits >= sure) why = "until";
                 else if (rules.Any(r => r.At != null) && rules.All(r => r.At == null || r.IsDone)) why = "release";
                 else if (seconds >= limit) why = "time";

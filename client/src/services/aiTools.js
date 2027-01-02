@@ -2,7 +2,7 @@
 //  - it only sees the one window that the user chose for it
 //  - everything that presses a key goes through askRun(), which asks the user unless they allowed it for an hour
 //  - it never deletes anything, and only replaces what it made itself and nobody changed since
-import { analyzeFlow, countBlocks, createRule, normalizeFlow, normalizeSensor, picturesOf, toQuery, toSensors, walk } from './flowModel.js';
+import { analyzeFlow, callCounts, countBlocks, createRule, digitsOf, normalizeFlow, normalizeSensor, picturesOf, toQuery, toSensors, walk, withSigns } from './flowModel.js';
 import { flowControl } from './flowControl.js';
 import { ask } from './liveControl.js';
 import { analyzeProfile, normalizeProfile } from './macroModel.js';
@@ -10,6 +10,8 @@ import { ignoresBackground, isHiddenMode } from './inputMode.js';
 import { mouseButtonOf, resolveKey } from './keyCatalog.js';
 import { profileStorage } from './profileStorage.js';
 import { eventText, heldName, heldSpans } from './recordings.js';
+import { pressesWith, scoreOf, tryOnRecording } from './replay.js';
+import { runHistory, sumUp } from './runHistory.js';
 import { serialManager } from './serialManager.js';
 import { combinations, simulate } from './simulate.js';
 import { storage } from './storage.js';
@@ -30,6 +32,7 @@ const MAX_AWAY_MS = 30000; // that a run waits for its window to come to the fro
 const TIME_STEP_MS = 100;
 const MODE_START_MS = 4000;
 const PART = 15; // pictures measured in one go
+const TRY_MS = 40000; // for trying a flow on a recording, then it says where to go on
 const MAX_SWEEP = 24;
 
 /** The tools of this window, so that others can ask whether a test run of the AI is going on */
@@ -190,17 +193,28 @@ export function createAiTools({ getApp, askRun }) {
     walk(flow, (b) => { if (b.id === p.blockId) type = b.type; });
     return { block: p.blockId || undefined, type, problem: p.text };
   });
+  const countAll = (raw) => countRaw(raw?.blocks) + list(raw?.functions).reduce((n, fn) => n + countRaw(fn?.blocks), 0);
   const countRaw = (blocks) => list(blocks).reduce((n, b) => n + 1 + ['then', 'else', 'body', 'cases'].reduce((m, k) => m + countRaw(b?.[k]), 0), 0);
+
+  // The signs of numbers are long and mean nothing to an AI, so they stay here: name of the value -> what was learned
+  const learned = new Map();
+  /** A value as an AI gives it, with the signs that were taught for its name, or that the flow had before */
+  const withLearned = (v, old) => {
+    if (v?.kind !== 'number' || list(v.signs).length) return v;
+    const signs = learned.get(v.name) || old?.sensors.find((s) => s.kind === 'number' && s.name === v.name)?.signs;
+    return signs ? { ...v, signs } : v;
+  };
+  const forAi = (flow) => ({ ...flow, sensors: flow.sensors.map(({ signs, ...s }) => (signs ? { ...s, knowsTheDigits: digitsOf({ signs }).known } : s)) });
 
   /** A flow that only exists to read `values` and `checks` with it */
   function probe(values, checks) {
-    const sensors = list(values).map((v, i) => normalizeSensor({ ...v, name: v?.name || `v${i + 1}` }));
+    const sensors = list(values).map((v, i) => normalizeSensor({ ...withLearned(v), name: v?.name || `v${i + 1}` }));
     const flow = normalizeFlow({ process: place().process, sensors, blocks: list(checks).map((c) => ({ ...c, type: 'IF' })) });
     return { flow, sensors: toSensors(flow, flow.sensors.map((s) => s.name)), checks: flow.blocks.map((b) => toQuery(flow, b)) };
   }
 
   const shown = (answer) => Object.fromEntries(Object.entries(answer).map(([name, v]) => [name, {
-    value: r1(v.value), seen: v.seen, ...(v.hit ? { at: v.hit } : {}), ...(v.size ? { size: v.size } : {})
+    value: r1(v.value), seen: v.seen, ...(v.text ? { text: v.text } : {}), ...(v.hit ? { at: v.hit } : {}), ...(v.size ? { size: v.size } : {})
   }]));
 
   // --- Recordings ---
@@ -313,7 +327,7 @@ export function createAiTools({ getApp, askRun }) {
       if (!isDry && !isHiddenMode(mode)) await ask('toFront', { process: flow.process }).catch(() => {});
       current = { flow, startedAt: Date.now(), left: seconds * 1000 };
       timer = limitTime(seconds);
-      const result = await flowControl.start(flow, { profiles: app.profiles, isDry, mode, isRecorded: true, by: 'ai' });
+      const result = await flowControl.start(flow, { profiles: app.profiles, isDry, mode, keeps: 'all', by: 'ai', isListed: !!app.store.latest(flow.id) });
       return { ...result, waitedS: awayMs >= 1000 ? r1(awayMs / 1000) : undefined, lines: flowControl.lines.map((l) => l.text), own: flowControl.state.values || {} };
     } finally {
       clearInterval(timer);
@@ -417,6 +431,21 @@ export function createAiTools({ getApp, askRun }) {
       return [say(await ask('colors', { ...look(), ...from, region: regionOf(region), points: list(points).slice(0, 40) }))];
     },
 
+    async teach_number({ value, says, ...rest }) {
+      const text = String(says ?? '').replace(/\s/g, '');
+      if (!value?.name || !text) throw new Error('"value" with a name, and "says" are needed.');
+      const sensor = normalizeSensor({ ...withLearned(value), kind: 'number' });
+      if (!sensor.area || !sensor.colors.length) throw new Error('The value needs an "area" and "colors".');
+      const { id: _, ...query } = sensor;
+      const { learned: { count, signs, wrong, alike }, image } = await ask('learn', { ...look(), ...(await pictureAt(rest)), sensor: query, says: text, withImage: true });
+      if (count !== [...text].length) throw new Error(`There are ${count} signs of that color in the area, and "${text}" has ${[...text].length}. Look at the area enlarged: is anything else of that color in it, is the color right, or do signs touch each other? Then change the area, the colors or the tolerance.`);
+      if (alike) return [say({ learned: 'nothing', why: `Two signs look the same in this picture, but you wrote ${alike[0]} and ${alike[1]}. Read the picture again: the number may have changed since you looked.` }), picture(image)];
+      const next = withSigns(sensor, signs, wrong);
+      learned.set(sensor.name, next.signs);
+      const { known, missing } = digitsOf(next);
+      return [say({ learned: signs.length ? signs.map((s) => s.text).join('') : 'nothing new', corrected: wrong.length ? wrong.map((w) => `This sign was taught as ${w.was} before, now it is ${w.text}. One of the two was wrong. If it was this one, teach it again.`) : undefined, knows: known, notSeenYet: missing, note: 'The picture is what it learned from. Does it really say that? The number may have changed since you looked: then teach it again, best from a recorded picture. It is kept under the name of the value: give the same name in "values" and in save_flow, without "signs". Now measure_recording or look: a text with "?" has a sign that it does not know in this light, so teach that picture too.' }), picture(image)];
+    },
+
     async make_picture({ region, ...rest }) {
       if (!region) throw new Error('"region" is missing.');
       return [say(await ask('makePicture', { ...look(), ...(await pictureAt(rest)), region: regionOf(region) }))];
@@ -429,7 +458,7 @@ export function createAiTools({ getApp, askRun }) {
         macros: profiles.map((p) => ({ id: p.id, name: p.name, steps: p.steps.length, madeByYou: made.isMine('macros', p) }))
       })];
     },
-    get_flow: async ({ id }) => { const flow = flowOf(id); return [say({ flow, problems: problemsOf(flow) })]; },
+    get_flow: async ({ id }) => { const flow = flowOf(id); return [say({ flow: forAi(flow), problems: problemsOf(flow) })]; },
 
     async save_flow({ flow: raw }) {
       if (!raw || typeof raw !== 'object') throw new Error('"flow" is missing.');
@@ -438,9 +467,9 @@ export function createAiTools({ getApp, askRun }) {
       const old = raw.id ? store.latest(String(raw.id)) : null;
       if (old && flowControl.state.isActive && flowControl.state.flowId === old.id) throw new Error('That flow is running right now.');
       const isMine = !!old && made.isMine('flows', old);
-      const clean = normalizeFlow({ ...raw, process, mode: isMuMu ? 'mumu' : raw.mode === 'mumu' ? '' : raw.mode });
+      const clean = normalizeFlow({ ...raw, sensors: list(raw.sensors).map((v) => withLearned(v, old)), process, mode: isMuMu ? 'mumu' : raw.mode === 'mumu' ? '' : raw.mode });
       const notes = [];
-      const lost = countRaw(raw.blocks) - countBlocks(clean);
+      const lost = countAll(raw) - countBlocks(clean);
       if (lost > 0) notes.push(`${lost} blocks were left out, because their type is unknown, they are in a place where they cannot be, or there are too many.`);
       for (const id of new Set(picturesOf(clean))) if (!(await window.electronAPI.flow.picture(id)).ok) notes.push(`There is no picture with the id ${id}. Make it with make_picture.`);
       const saved = store.put(clean, isMine ? old.id : null);
@@ -448,6 +477,8 @@ export function createAiTools({ getApp, askRun }) {
       if (old && !isMine) notes.push('This is a copy. The one of the user stayed as it was.');
       const ids = [];
       walk(saved, (b) => ids.push(`${b.type} ${b.id}`));
+      const unused = saved.functions.filter((fn) => !callCounts(saved).has(fn.id));
+      if (unused.length) notes.push(`Nothing calls the function ${unused.map((fn) => `"${fn.name}"`).join(', ')}. Use {"type":"CALL","functionId":"its name"}.`);
       return [say({ id: saved.id, name: saved.name, problems: problemsOf(saved), notes, blocks: ids })];
     },
 
@@ -530,10 +561,18 @@ export function createAiTools({ getApp, askRun }) {
       return waiting ? outcome() : [say('Stopped.')];
     },
 
+    async run_history({ id }) {
+      const flows = id ? [flowOf(id)] : getApp().store.flows.filter(isHere);
+      return [say(flows.map((f) => {
+        const runs = runHistory.of(f.id);
+        return { id: f.id, flow: f.name, together: runs.length ? { runs: runs.length, minutes: r1(sumUp(runs).ms / 60000), counted: sumUp(runs).counts } : 'never ran', runs: runs.slice(0, 15).map((r) => ({ at: new Date(r.startedAt).toLocaleString('sv'), by: r.by, minutes: r1((r.endedAt - r.startedAt) / 60000), rounds: r.rounds, counted: r.counts, ok: r.isOk, ended: r.text, savedPictures: r.clips || undefined, recording: r.recordingId || undefined })) };
+      }))];
+    },
+
     async list_recordings() {
       const { process, isMuMu } = place();
       const all = (await ask('recList')).filter((r) => (isMuMu ? r.mode === 'mumu' : same(r.process, process)));
-      return [say(all.map((r) => ({ id: r.id, flow: r.name, flowId: r.flowId, mode: r.mode, by: r.by, seconds: r.endedAt ? r1((r.endedAt - r.startedAt) / 1000) : undefined, pictures: r.pictures, ended: r.result, isRunning: r.isRunning || undefined })))];
+      return [say(all.map((r) => ({ id: r.id, kind: r.kind === 'clip' ? 'only the last 30 seconds of a run, saved because: ' + r.result : undefined, flow: r.name, flowId: r.flowId, mode: r.mode, by: r.by, seconds: r.endedAt ? r1((r.endedAt - r.startedAt) / 1000) : undefined, pictures: r.pictures, ended: r.result, isRunning: r.isRunning || undefined })))];
     },
 
     async view_recording({ id, from, to, count, region, width }) {
@@ -566,9 +605,10 @@ export function createAiTools({ getApp, askRun }) {
       const rows = await measure(id, spread(within(pictures, { from, to }), Math.round(number(count, 1, 120, 40))), sensors, queries);
       const names = sensors.map((s) => s.name);
       const read = (r, n) => (r.values[n]?.seen ? r1(r.values[n].value) : null);
+      const unread = (r, n) => r.values[n]?.text || '-'; // of a number: what could be read of it, such as 29?
       return [
         say({ pictures: rows.length, values: Object.fromEntries(names.map((n) => [n, describe(rows.map((r) => read(r, n)))])), checks: queries.map((q, i) => ({ check: i + 1, trueIn: rows.filter((r) => r.checks[i].met).length })) }),
-        say([`ms,${[...names, ...queries.map((q, i) => `check${i + 1}`)].join(',')}`, ...rows.map((r) => [r.ms, ...names.map((n) => read(r, n) ?? '-'), ...queries.map((q, i) => (r.checks[i].met ? 1 : 0))].join(','))].join('\n'))
+        say([`ms,${[...names, ...queries.map((q, i) => `check${i + 1}`)].join(',')}`, ...rows.map((r) => [r.ms, ...names.map((n) => read(r, n) ?? unread(r, n)), ...queries.map((q, i) => (r.checks[i].met ? 1 : 0))].join(','))].join('\n'))
       ];
     },
 
@@ -589,6 +629,34 @@ export function createAiTools({ getApp, askRun }) {
       }
       const results = tries.map((one, i) => ({ ...one, ...answers.get(`try${i + 1}`) })).sort((a, b) => b.seen - a.seen || (a.biggestJump ?? 999) - (b.biggestJump ?? 999));
       return [say({ pictures: chosen.length, note: 'Sorted by how often it was seen, then by how little it jumps. A value that is always seen can still be wrong: check the best ones with view_recording.', results })];
+    },
+
+    /** A whole flow on recorded pictures, without a game and without pressing anything */
+    async try_flow({ recording, id, flow: raw, from, to, expect, within: near, key }) {
+      if (!raw && !id) throw new Error('Say which flow: "id" of a saved one, or "flow" with all of it. It does not have to be saved.');
+      const { meta, pictures, events, values } = await recordingOf(recording);
+      if (!pictures.length) throw new Error('That recording has no pictures.');
+      const { process, isMuMu } = place();
+      const flow = raw ? normalizeFlow({ ...raw, sensors: list(raw.sensors).map((v) => withLearned(v)), process, mode: isMuMu ? 'mumu' : '' }) : flowOf(id);
+      mustWork(flow, 'The flow cannot be tried yet');
+      const first = (await ask('recMeasure', { id: String(recording), pictures: [pictures[0]], sensors: [] }))[0];
+      const until = Date.now() + TRY_MS;
+      const r = await tryOnRecording(flow, { pictures, events, values, recordedFlow: meta.flow, size: first }, {
+        measure: (part, sensors, checks) => ask('recMeasure', { id: String(recording), pictures: part, sensors, checks }),
+        profiles: getApp().profiles, from: number(from, 0, Infinity, pictures[0]), to: number(to, 0, Infinity, pictures.at(-1)), isOver: () => Date.now() > until
+      });
+      const counted = key ? pressesWith(flow, r.presses, key) : r.presses;
+      const moments = list(expect).map(Number).filter((ms) => Number.isFinite(ms) && ms >= r.from && ms <= r.to);
+      const score = expect ? scoreOf(counted, moments, number(near, 50, 10000, 700)) : undefined;
+      const gaps = pictures.slice(1).map((ms, i) => ms - pictures[i]).sort((a, b) => a - b);
+      const lines = r.lines.map((l) => `${l.t} ${l.text}`);
+      return [say({
+        tried: `${r.from} to ${r.to} ms`, ended: r.text, goOnWith: r.isCut ? { from: r.to } : undefined, rounds: r.rounds,
+        score: score && { right: score.right, missed: score.missed, wrong: score.wrong },
+        wouldPress: r.presses.slice(0, 80).map((p) => `${p.t} ${p.text}`), recordedRunPressed: r.recorded.slice(0, 80).map((p) => `${p.t} ${p.text}`),
+        lastValues: r.values, log: lines.length > 90 ? [...lines.slice(0, 60), '…', ...lines.slice(-30)] : lines,
+        note: `Nothing was pressed. The pictures are ${gaps[gaps.length >> 1] ?? 0} ms apart, so what was there for a shorter time can be missing. They show what the recorded run did: after this flow does something else than that run, what follows means little. What live control holds cannot be tried here, use "simulate" for that.`
+      })];
     },
 
     async simulate({ id, rule: raw, vary, within: near }) {
